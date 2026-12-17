@@ -10,25 +10,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -173,15 +179,18 @@ fun SongActionContextSheet(
     onSearchYouTube: () -> Unit,
     onSearchSpotify: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleDownloaded: () -> Unit,
     onDeleteEntry: () -> Unit
 ) {
     val tokens = LocalBoneTokens.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val downloadQueryPreview = remember(song) {
         PersianDownloadBrowserLauncher.buildPersianDownloadQuery(song)
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = tokens.backgroundPrimary,
         contentColor = tokens.textPrimary,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -190,7 +199,9 @@ fun SongActionContextSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -230,6 +241,14 @@ fun SongActionContextSheet(
                 icon = if (song.isFavorite) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                 testTag = "context_action_favorite",
                 onClick = onToggleFavorite
+            )
+
+            ContextSheetActionRow(
+                title = if (song.isDownloaded) "Mark as not downloaded" else "Mark as downloaded",
+                subtitle = if (song.isDownloaded) "Restore default card contrast" else "Dim card to mark track as handled",
+                icon = if (song.isDownloaded) Icons.Outlined.RestartAlt else Icons.Outlined.CheckCircle,
+                testTag = "context_action_toggle_downloaded",
+                onClick = onToggleDownloaded
             )
 
             Row(

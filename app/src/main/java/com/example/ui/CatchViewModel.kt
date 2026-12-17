@@ -19,13 +19,16 @@ import com.example.domain.interception.TreeSnapshotRecord
 import com.example.service.CircleToSearchInternalAudioEngine
 import com.example.util.SystemHealthStatus
 import com.example.util.SystemPermissionHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class CatchSongUiState(
@@ -85,7 +88,9 @@ class CatchViewModel(
             hasVisitedAccessibilityFlag = prefs.hasVisitedAccessibilitySettings,
             hasVisitedAppInfoFlag = prefs.hasVisitedAppInfo
         )
-    }
+    }.flowOn(Dispatchers.IO)
+
+    private val initialHealth = SystemPermissionHelper.evaluateSystemHealth(appContext)
 
     val uiState: StateFlow<CatchSongUiState> = combine(
         filteredSongsFlow,
@@ -143,17 +148,14 @@ class CatchViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = run {
-            val initialHealth = SystemPermissionHelper.evaluateSystemHealth(appContext)
-            CatchSongUiState(
-                healthStatus = initialHealth,
-                isSetupCardExpanded = !initialHealth.isCoreReady
-            )
-        }
+        initialValue = CatchSongUiState(
+            healthStatus = initialHealth,
+            isSetupCardExpanded = !initialHealth.isCoreReady
+        )
     )
 
     fun refreshSystemHealth() {
-        healthRefreshTrigger.value = System.currentTimeMillis()
+        healthRefreshTrigger.update { it + 1L }
     }
 
     fun toggleSetupCardExpanded() {
@@ -171,6 +173,17 @@ class CatchViewModel(
         if (!next) {
             searchQueryFlow.value = ""
         }
+    }
+
+    fun dismissSearch() {
+        isSearchVisibleFlow.value = false
+        searchQueryFlow.value = ""
+    }
+
+    fun clearFilters() {
+        searchQueryFlow.value = ""
+        isSearchVisibleFlow.value = false
+        favoritesOnlyFlow.value = false
     }
 
     fun updateSearchQuery(query: String) {
@@ -295,6 +308,18 @@ class CatchViewModel(
         }
     }
 
+    fun markSongDownloaded(song: CapturedSongEntity, downloaded: Boolean = true) {
+        viewModelScope.launch {
+            songRepository.markSongDownloaded(song.id, downloaded)
+        }
+    }
+
+    fun toggleSongDownloaded(song: CapturedSongEntity) {
+        viewModelScope.launch {
+            songRepository.toggleSongDownloaded(song)
+        }
+    }
+
     fun deleteSong(song: CapturedSongEntity) {
         viewModelScope.launch {
             lastDeletedSongFlow.value = song
@@ -315,7 +340,9 @@ class CatchViewModel(
     }
 
     fun clearAllHistory() {
+        lastDeletedSongFlow.value = null
         viewModelScope.launch {
+            lastDeletedSongFlow.value = null
             songRepository.clearAllHistory()
             bannerMessageFlow.value = "Library history cleared"
         }
