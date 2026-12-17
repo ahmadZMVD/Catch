@@ -3,6 +3,7 @@ package com.example.ui
 import android.Manifest
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -46,6 +48,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -70,9 +74,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,11 +87,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -115,7 +127,8 @@ import kotlin.math.abs
  *   plus a proportional top clearance (`>= 20.dp`, `maxHeight * 0.022f`) for display cutouts.
  * - Top bar contains:
  *   - Left: Title **`Catch`** (`24.sp`, `FontWeight.Bold`).
- *   - Right: Settings icon button (`Icons.Outlined.Settings`).
+ *   - Right: Search toggle (`Icons.Outlined.Search` / `Close`), Favorites filter (`Icons.Outlined.BookmarkBorder` / `Filled.Bookmark`), and Settings (`Icons.Outlined.Settings`) icon buttons.
+ *   - Expandable pinned search field above the hairline divider when search is visible.
  * - Bottom bar anchors the `56.dp` circular `"Catch Now"` action above `WindowInsets.navigationBars`
  *   only when Accessibility is enabled, ensuring zero overlap with the Setup Wizard card.
  */
@@ -129,10 +142,29 @@ fun SongHistoryScreen(
 ) {
     val tokens = LocalBoneTokens.current
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var selectedSongForContextSheet by remember { mutableStateOf<CapturedSongEntity?>(null) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
+    var selectedSongIdForContextSheet by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
+
+    val contextSong = selectedSongIdForContextSheet?.let { id ->
+        uiState.songs.firstOrNull { it.id == id }
+    }
+    LaunchedEffect(selectedSongIdForContextSheet, contextSong) {
+        if (selectedSongIdForContextSheet != null && contextSong == null) {
+            selectedSongIdForContextSheet = null
+        }
+    }
+
+    BackHandler(
+        enabled = uiState.isSearchVisible && !showSettingsSheet && selectedSongIdForContextSheet == null
+    ) {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        viewModel.dismissSearch()
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -189,8 +221,8 @@ fun SongHistoryScreen(
                     ) {
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
                                 .widthIn(max = 680.dp)
+                                .fillMaxWidth()
                                 .testTag("top_header_optical_row"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -209,20 +241,120 @@ fun SongHistoryScreen(
                                     .testTag("app_header_title")
                             )
 
-                            IconButton(
-                                onClick = { showSettingsSheet = true },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("open_settings_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Settings,
-                                    contentDescription = stringResource(R.string.action_settings),
-                                    tint = tokens.textPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        if (uiState.isSearchVisible) {
+                                            focusManager.clearFocus()
+                                            keyboardController?.hide()
+                                        }
+                                        viewModel.toggleSearchVisibility()
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("search_toggle_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (uiState.isSearchVisible) Icons.Outlined.Close else Icons.Outlined.Search,
+                                        contentDescription = "Search songs",
+                                        tint = if (uiState.isSearchVisible) tokens.accentInteractive else tokens.textPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { viewModel.toggleFavoritesOnly() },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("filter_favorites_chip")
+                                ) {
+                                    Icon(
+                                        imageVector = if (uiState.favoritesOnly) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                        contentDescription = "Filter saved favorites",
+                                        tint = if (uiState.favoritesOnly) tokens.accentInteractive else tokens.textPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { showSettingsSheet = true },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("open_settings_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Settings,
+                                        contentDescription = stringResource(R.string.action_settings),
+                                        tint = tokens.textPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
+                    }
+                    AnimatedVisibility(
+                        visible = uiState.isSearchVisible,
+                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                        modifier = Modifier
+                            .widthIn(max = 680.dp)
+                            .fillMaxWidth()
+                            .align(Alignment.CenterHorizontally)
+                    ) {
+                        OutlinedTextField(
+                            value = uiState.searchQuery,
+                            onValueChange = { viewModel.updateSearchQuery(it) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                }
+                            ),
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.search_placeholder),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tokens.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = null,
+                                    tint = tokens.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                if (uiState.searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Clear search",
+                                            tint = tokens.textSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = tokens.cardSurface,
+                                unfocusedContainerColor = tokens.cardSurface,
+                                focusedBorderColor = tokens.accentPrimary,
+                                unfocusedBorderColor = tokens.borderHairline,
+                                focusedTextColor = tokens.textPrimary,
+                                unfocusedTextColor = tokens.textPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                                .testTag("song_search_input")
+                        )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     HorizontalDivider(thickness = 0.75.dp, color = tokens.borderHairline)
@@ -236,8 +368,8 @@ fun SongHistoryScreen(
             ) {
                 LazyColumn(
                     modifier = Modifier
-                        .fillMaxSize()
                         .widthIn(max = 680.dp)
+                        .fillMaxSize()
                         .align(Alignment.TopCenter)
                         .testTag("song_history_lazy_column"),
                     contentPadding = PaddingValues(
@@ -328,189 +460,154 @@ fun SongHistoryScreen(
                         }
                     }
 
-                    if (uiState.totalCount > 0 || uiState.songs.isNotEmpty()) {
-                        item(key = "library_section_header") {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
+                    when {
+                        uiState.songs.isNotEmpty() -> {
+                            items(
+                                items = uiState.songs,
+                                key = { song -> song.id }
+                            ) { song ->
+                                val currentSong by rememberUpdatedState(song)
+                                val dismissState = rememberSwipeToDismissBoxState(
+                                    confirmValueChange = { value ->
+                                        if (value == SwipeToDismissBoxValue.EndToStart) {
+                                            viewModel.deleteSong(currentSong)
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                )
+                                LaunchedEffect(song.id) {
+                                    if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+                                        dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                                    }
+                                }
+
+                                SwipeToDismissBox(
+                                    state = dismissState,
+                                    enableDismissFromStartToEnd = false,
+                                    backgroundContent = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(tokens.accentInteractive.copy(alpha = 0.16f))
+                                                .padding(horizontal = 20.dp),
+                                            contentAlignment = Alignment.CenterEnd
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = "Delete song",
+                                                tint = tokens.accentInteractive
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                ) {
+                                    val launchDownloadAndMark = {
+                                        if (PersianDownloadBrowserLauncher.launchPersianDownloadSearch(
+                                                context = context,
+                                                song = song
+                                            )
+                                        ) {
+                                            viewModel.markSongDownloaded(song, downloaded = true)
+                                        }
+                                    }
+                                    CapturedSongRowCard(
+                                        song = song,
+                                        onClickDownloadSearch = launchDownloadAndMark,
+                                        onClickActionButton = launchDownloadAndMark,
+                                        onLongClickContext = {
+                                            selectedSongIdForContextSheet = song.id
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        uiState.totalCount > 0 -> {
+                            item(key = "filtered_empty_state") {
+                                Surface(
+                                    color = tokens.cardSurface,
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(0.75.dp, tokens.borderHairline),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 4.dp, bottom = 2.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(top = 8.dp)
+                                        .testTag("filtered_empty_state_card")
                                 ) {
-                                    Text(
-                                        text = "CAPTURED LIBRARY (${uiState.songs.size})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = tokens.textTertiary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "Tap row to search \"${PersianDownloadBrowserLauncher.PERSIAN_DOWNLOAD_SUFFIX}\"",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = tokens.textTertiary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        IconButton(
-                                            onClick = { viewModel.toggleFavoritesOnly() },
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .testTag("filter_favorites_chip")
-                                        ) {
-                                            Icon(
-                                                imageVector = if (uiState.favoritesOnly) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                                contentDescription = "Filter saved favorites",
-                                                tint = if (uiState.favoritesOnly) tokens.accentInteractive else tokens.textSecondary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.toggleSearchVisibility() },
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .testTag("search_toggle_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = if (uiState.isSearchVisible) Icons.Outlined.Close else Icons.Outlined.Search,
-                                                contentDescription = "Search songs",
-                                                tint = tokens.textSecondary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                AnimatedVisibility(
-                                    visible = uiState.isSearchVisible,
-                                    enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                                    exit = shrinkVertically() + fadeOut()
-                                ) {
-                                    OutlinedTextField(
-                                        value = uiState.searchQuery,
-                                        onValueChange = { viewModel.updateSearchQuery(it) },
-                                        singleLine = true,
-                                        placeholder = {
-                                            Text(
-                                                text = stringResource(R.string.search_placeholder),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = tokens.textTertiary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Search,
-                                                contentDescription = null,
-                                                tint = tokens.textSecondary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        },
-                                        trailingIcon = {
-                                            if (uiState.searchQuery.isNotEmpty()) {
-                                                IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.Close,
-                                                        contentDescription = "Clear search",
-                                                        tint = tokens.textSecondary,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = tokens.cardSurface,
-                                            unfocusedContainerColor = tokens.cardSurface,
-                                            focusedBorderColor = tokens.accentPrimary,
-                                            unfocusedBorderColor = tokens.borderHairline,
-                                            focusedTextColor = tokens.textPrimary,
-                                            unfocusedTextColor = tokens.textPrimary
-                                        ),
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .testTag("song_search_input")
-                                    )
-                                }
-                            }
-                        }
-
-                        items(
-                            items = uiState.songs,
-                            key = { song -> song.id }
-                        ) { song ->
-                            val dismissState = rememberSwipeToDismissBoxState(
-                                confirmValueChange = { value ->
-                                    if (value == SwipeToDismissBoxValue.EndToStart) {
-                                        viewModel.deleteSong(song)
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                            )
-
-                            SwipeToDismissBox(
-                                state = dismissState,
-                                enableDismissFromStartToEnd = false,
-                                backgroundContent = {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(tokens.accentInteractive.copy(alpha = 0.16f))
-                                            .padding(horizontal = 20.dp),
-                                        contentAlignment = Alignment.CenterEnd
+                                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = "Delete song",
-                                            tint = tokens.accentInteractive
+                                        Text(
+                                            text = "No matching tracks",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = tokens.textPrimary,
+                                            textAlign = TextAlign.Center
                                         )
+                                        Text(
+                                            text = "Try a different query or clear active filters.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = tokens.textSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Surface(
+                                            color = tokens.accentPrimary,
+                                            shape = RoundedCornerShape(20.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .clickable {
+                                                    focusManager.clearFocus()
+                                                    keyboardController?.hide()
+                                                    viewModel.clearFilters()
+                                                }
+                                                .testTag("clear_filters_button")
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "Clear Filters",
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontWeight = FontWeight.SemiBold
+                                                    ),
+                                                    color = tokens.accentOnPrimary
+                                                )
+                                            }
+                                        }
                                     }
-                                },
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    placementSpec = spring(
-                                        dampingRatio = Spring.DampingRatioLowBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                )
-                            ) {
-                                CapturedSongRowCard(
-                                    song = song,
-                                    onClickDownloadSearch = {
-                                        PersianDownloadBrowserLauncher.launchPersianDownloadSearch(
-                                            context = context,
-                                            song = song
-                                        )
+                                }
+                            }
+                        }
+
+                        else -> {
+                            item(key = "empty_library_state") {
+                                MinimalistEmptyLibraryCard(
+                                    onAddQuickSettingsTile = {
+                                        SystemPermissionHelper.requestAddQuickSettingsTile(context) { _ ->
+                                            viewModel.markTileAdded()
+                                        }
                                     },
-                                    onLongClickContext = {
-                                        selectedSongForContextSheet = song
+                                    onRunSampleCapture = {
+                                        viewModel.runDiagnosticSampleCapture()
                                     }
                                 )
                             }
-                        }
-                    } else {
-                        item(key = "empty_library_state") {
-                            MinimalistEmptyLibraryCard(
-                                onAddQuickSettingsTile = {
-                                    SystemPermissionHelper.requestAddQuickSettingsTile(context) { _ ->
-                                        viewModel.markTileAdded()
-                                    }
-                                },
-                                onRunSampleCapture = {
-                                    viewModel.runDiagnosticSampleCapture()
-                                }
-                            )
                         }
                     }
                 }
@@ -547,7 +644,7 @@ fun SongHistoryScreen(
                                 Text(
                                     text = "Undo",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = tokens.accentInteractive,
+                                    color = tokens.undoActionColor,
                                     modifier = Modifier
                                         .clickable { viewModel.undoDeleteSong() }
                                         .testTag("undo_delete_button")
@@ -578,34 +675,39 @@ fun SongHistoryScreen(
         }
     }
 
-    val contextSong = selectedSongForContextSheet
     if (contextSong != null) {
         SongActionContextSheet(
             song = contextSong,
-            onDismiss = { selectedSongForContextSheet = null },
+            onDismiss = { selectedSongIdForContextSheet = null },
             onSearchPersianDownload = {
-                PersianDownloadBrowserLauncher.launchPersianDownloadSearch(context, contextSong)
-                selectedSongForContextSheet = null
+                if (PersianDownloadBrowserLauncher.launchPersianDownloadSearch(context, contextSong)) {
+                    viewModel.markSongDownloaded(contextSong, downloaded = true)
+                }
+                selectedSongIdForContextSheet = null
             },
             onCopySongName = {
                 PersianDownloadBrowserLauncher.copySongToClipboard(context, contextSong)
-                selectedSongForContextSheet = null
+                selectedSongIdForContextSheet = null
             },
             onSearchYouTube = {
                 PersianDownloadBrowserLauncher.launchYouTubeSearch(context, contextSong)
-                selectedSongForContextSheet = null
+                selectedSongIdForContextSheet = null
             },
             onSearchSpotify = {
                 PersianDownloadBrowserLauncher.launchSpotifySearch(context, contextSong)
-                selectedSongForContextSheet = null
+                selectedSongIdForContextSheet = null
             },
             onToggleFavorite = {
                 viewModel.toggleFavorite(contextSong)
-                selectedSongForContextSheet = null
+                selectedSongIdForContextSheet = null
+            },
+            onToggleDownloaded = {
+                viewModel.toggleSongDownloaded(contextSong)
+                selectedSongIdForContextSheet = null
             },
             onDeleteEntry = {
                 viewModel.deleteSong(contextSong)
-                selectedSongForContextSheet = null
+                selectedSongIdForContextSheet = null
             }
         )
     }
@@ -713,9 +815,15 @@ fun BottomCircularCatchNowButton(
 fun CapturedSongRowCard(
     song: CapturedSongEntity,
     onClickDownloadSearch: () -> Unit,
-    onLongClickContext: () -> Unit
+    onLongClickContext: () -> Unit,
+    onClickActionButton: () -> Unit = onClickDownloadSearch
 ) {
     val tokens = LocalBoneTokens.current
+    val cardBg = if (song.isDownloaded) tokens.cardDownloadedSurface else tokens.cardSurface
+    val titleColor = if (song.isDownloaded) tokens.textDownloadedPrimary else tokens.textPrimary
+    val metaColor = if (song.isDownloaded) tokens.textDownloadedSecondary else tokens.textSecondary
+    val badgeTint = if (song.isFavorite) tokens.accentInteractive else titleColor
+
     val relativeTime = remember(song.capturedAtEpochMillis) {
         formatRelativeTimestamp(song.capturedAtEpochMillis)
     }
@@ -739,7 +847,7 @@ fun CapturedSongRowCard(
     }
 
     Surface(
-        color = tokens.cardSurface,
+        color = cardBg,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(0.75.dp, tokens.borderHairline),
         shadowElevation = 0.dp,
@@ -758,7 +866,7 @@ fun CapturedSongRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -771,7 +879,7 @@ fun CapturedSongRowCard(
                 Icon(
                     imageVector = Icons.Outlined.MusicNote,
                     contentDescription = null,
-                    tint = if (song.isFavorite) tokens.accentInteractive else tokens.textPrimary,
+                    tint = badgeTint,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -789,7 +897,7 @@ fun CapturedSongRowCard(
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = (-0.3).sp
                     ),
-                    color = tokens.textPrimary,
+                    color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -800,29 +908,40 @@ fun CapturedSongRowCard(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Normal
                     ),
-                    color = tokens.textSecondary,
+                    color = metaColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(4.dp))
 
-            Box(
+            IconButton(
+                onClick = onClickActionButton,
                 modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(tokens.iconBadgeSurface),
-                contentAlignment = Alignment.Center
+                    .size(48.dp)
+                    .semantics {
+                        contentDescription = "Search download for ${song.displayTitle}"
+                    }
+                    .testTag("song_row_action_button_${song.id}")
             ) {
-                Text(
-                    text = "\u2197",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = tokens.textPrimary
-                )
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(tokens.iconBadgeSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "\u2197",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = titleColor,
+                        modifier = Modifier.clearAndSetSemantics {}
+                    )
+                }
             }
         }
     }
