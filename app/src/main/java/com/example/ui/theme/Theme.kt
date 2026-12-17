@@ -80,6 +80,10 @@ fun CatchSongBoneTheme(
     val animatedAccent by animateColorAsState(targetTokens.accentPrimary, colorSpring, label = "accent")
     val animatedOnAccent by animateColorAsState(targetTokens.accentOnPrimary, colorSpring, label = "onAccent")
     val animatedInteractive by animateColorAsState(targetTokens.accentInteractive, colorSpring, label = "inter")
+    val animatedCardDownloaded by animateColorAsState(targetTokens.cardDownloadedSurface, colorSpring, label = "cardDownloaded")
+    val animatedTextDownloadedPrimary by animateColorAsState(targetTokens.textDownloadedPrimary, colorSpring, label = "textDownloaded1")
+    val animatedTextDownloadedSecondary by animateColorAsState(targetTokens.textDownloadedSecondary, colorSpring, label = "textDownloaded2")
+    val animatedUndoAction by animateColorAsState(targetTokens.undoActionColor, colorSpring, label = "undoAction")
 
     val animatedTokens = targetTokens.copy(
         backgroundPrimary = animatedBg,
@@ -92,7 +96,11 @@ fun CatchSongBoneTheme(
         borderHairline = animatedBorder,
         accentPrimary = animatedAccent,
         accentOnPrimary = animatedOnAccent,
-        accentInteractive = animatedInteractive
+        accentInteractive = animatedInteractive,
+        cardDownloadedSurface = animatedCardDownloaded,
+        textDownloadedPrimary = animatedTextDownloadedPrimary,
+        textDownloadedSecondary = animatedTextDownloadedSecondary,
+        undoActionColor = animatedUndoAction
     )
 
     val view = LocalView.current
