@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">Catch</string>
+    <string name="tile_label_catch_song">Catch</string>
+    <string name="tile_subtitle_ready">Tap to identify</string>
+    <string name="tile_subtitle_listening">Listening...</string>
+    <string name="tile_subtitle_setup">Setup required</string>
+
+    <string name="accessibility_service_label">Catch</string>
+    <string name="accessibility_service_description">Helps you identify songs playing on your device by pressing the Music button in Google Circle to Search and saving the recognized track title to your local Catch library. Does not collect, store, or transmit personal or financial data.</string>
+
+    <string name="notification_channel_name">Captured Song Alerts</string>
+    <string name="notification_channel_desc">Instant confirmation banners with 1-tap Persian download search when a song is recognized.</string>
+    <string name="notification_title_saved">Song Saved to Library</string>
+    <string name="notification_title_captured">Song Saved to Library</string>
+    <string name="notification_title_no_match">Could not identify song</string>
+    <string name="notification_action_download">Download (Search)</string>
+    <string name="notification_action_view_list">View List</string>
+    <string name="notification_action_open_app">View List</string>
+
+    <string name="header_subtitle">Circle to Search Audio Catcher</string>
+    <string name="status_ready">Ready</string>
+    <string name="status_listening">Listening...</string>
+    <string name="status_setup_needed">Setup Needed</string>
+
+    <string name="search_placeholder">Filter by title, artist, or source...</string>
+    <string name="empty_state_title">No Songs Captured Yet</string>
+    <string name="empty_state_subtitle">Pull down your Quick Settings panel and tap \"Catch\" while watching any Reel, TikTok, or video to identify and save the song.</string>
+    <string name="action_add_qs_tile">Add Quick Settings Tile</string>
+    <string name="action_catch_now">Catch Now</string>
+    <string name="action_settings">Settings &amp; Diagnostics</string>
+</resources>
