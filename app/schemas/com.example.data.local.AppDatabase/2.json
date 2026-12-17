@@ -1,0 +1,128 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "6b928e198bc788793443839b6c4fc6b0",
+    "entities": [
+      {
+        "tableName": "captured_songs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `fullRawTitle` TEXT NOT NULL, `songTitle` TEXT NOT NULL, `artistName` TEXT NOT NULL, `capturedAtEpochMillis` INTEGER NOT NULL, `captureMode` TEXT NOT NULL, `sourceAppPackage` TEXT, `isFavorite` INTEGER NOT NULL, `captureCount` INTEGER NOT NULL, `isDownloaded` INTEGER NOT NULL DEFAULT 0, `downloadedAtEpochMillis` INTEGER, `telegramDeliveryState` TEXT NOT NULL DEFAULT 'IDLE', `telegramDeliveredAtEpochMillis` INTEGER, `telegramErrorReason` TEXT)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fullRawTitle",
+            "columnName": "fullRawTitle",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "songTitle",
+            "columnName": "songTitle",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "artistName",
+            "columnName": "artistName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "capturedAtEpochMillis",
+            "columnName": "capturedAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "captureMode",
+            "columnName": "captureMode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceAppPackage",
+            "columnName": "sourceAppPackage",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isFavorite",
+            "columnName": "isFavorite",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "captureCount",
+            "columnName": "captureCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isDownloaded",
+            "columnName": "isDownloaded",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "downloadedAtEpochMillis",
+            "columnName": "downloadedAtEpochMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "telegramDeliveryState",
+            "columnName": "telegramDeliveryState",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'IDLE'"
+          },
+          {
+            "fieldPath": "telegramDeliveredAtEpochMillis",
+            "columnName": "telegramDeliveredAtEpochMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "telegramErrorReason",
+            "columnName": "telegramErrorReason",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_captured_songs_capturedAtEpochMillis",
+            "unique": false,
+            "columnNames": [
+              "capturedAtEpochMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_captured_songs_capturedAtEpochMillis` ON `${TABLE_NAME}` (`capturedAtEpochMillis`)"
+          },
+          {
+            "name": "index_captured_songs_songTitle_artistName",
+            "unique": false,
+            "columnNames": [
+              "songTitle",
+              "artistName"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_captured_songs_songTitle_artistName` ON `${TABLE_NAME}` (`songTitle`, `artistName`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6b928e198bc788793443839b6c4fc6b0')"
+    ]
+  }
+}

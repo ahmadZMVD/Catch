@@ -34,7 +34,8 @@ class SongRepository(private val dao: CapturedSongDao) {
     /**
      * Records a newly captured song into Room.
      * By default (mergeDuplicates = false), every recognition event is stored as a distinct row
-     * in chronological order. If mergeDuplicates = true, increments captureCount and updates timestamp.
+     * in chronological order while carrying forward prior download/delivered state (FM-08).
+     * If mergeDuplicates = true, increments captureCount and updates timestamp on the latest match.
      */
     suspend fun recordCapturedSong(
         fullRawTitle: String,
@@ -51,20 +52,21 @@ class SongRepository(private val dao: CapturedSongDao) {
         val cleanTitle = songTitle.trim().ifEmpty { cleanRaw }
         val cleanArtist = artistName.trim()
 
-        if (mergeDuplicates) {
-            val existing = dao.findLatestByTitleAndArtist(cleanTitle, cleanArtist)
-            if (existing != null) {
-                val updated = existing.copy(
-                    fullRawTitle = cleanRaw,
-                    capturedAtEpochMillis = capturedAtEpochMillis,
-                    captureMode = captureMode,
-                    sourceAppPackage = sourceAppPackage ?: existing.sourceAppPackage,
-                    captureCount = existing.captureCount + 1
-                )
-                dao.updateSong(updated)
-                return@withContext updated
-            }
+        val prior = dao.findLatestByTitleAndArtist(cleanTitle, cleanArtist)
+        if (mergeDuplicates && prior != null) {
+            val updated = prior.copy(
+                fullRawTitle = cleanRaw,
+                capturedAtEpochMillis = capturedAtEpochMillis,
+                captureMode = captureMode,
+                sourceAppPackage = sourceAppPackage ?: prior.sourceAppPackage,
+                captureCount = prior.captureCount + 1
+            )
+            dao.updateSong(updated)
+            return@withContext updated
         }
+
+        val carriedDownloaded = prior?.isDownloaded == true
+        val carriedDelivered = prior?.telegramDeliveryState == CapturedSongEntity.TELEGRAM_STATE_DELIVERED
 
         val entity = CapturedSongEntity(
             fullRawTitle = cleanRaw,
@@ -74,7 +76,16 @@ class SongRepository(private val dao: CapturedSongDao) {
             captureMode = captureMode,
             sourceAppPackage = sourceAppPackage,
             isFavorite = false,
-            captureCount = 1
+            captureCount = 1,
+            isDownloaded = carriedDownloaded,
+            downloadedAtEpochMillis = if (carriedDownloaded) prior?.downloadedAtEpochMillis else null,
+            telegramDeliveryState = if (carriedDelivered) {
+                CapturedSongEntity.TELEGRAM_STATE_DELIVERED
+            } else {
+                CapturedSongEntity.TELEGRAM_STATE_IDLE
+            },
+            telegramDeliveredAtEpochMillis = if (carriedDelivered) prior?.telegramDeliveredAtEpochMillis else null,
+            telegramErrorReason = null
         )
         val generatedId = dao.insertSong(entity)
         entity.copy(id = generatedId)
@@ -85,7 +96,37 @@ class SongRepository(private val dao: CapturedSongDao) {
     }
 
     suspend fun toggleFavorite(song: CapturedSongEntity) = withContext(Dispatchers.IO) {
-        dao.updateSong(song.copy(isFavorite = !song.isFavorite))
+        dao.updateFavoriteState(song.id, !song.isFavorite)
+    }
+
+    suspend fun markSongDownloaded(
+        id: Long,
+        downloaded: Boolean,
+        downloadedAtEpochMillis: Long? = if (downloaded) System.currentTimeMillis() else null
+    ) = withContext(Dispatchers.IO) {
+        dao.updateDownloadedState(
+            id = id,
+            isDownloaded = downloaded,
+            downloadedAtEpochMillis = if (downloaded) (downloadedAtEpochMillis ?: System.currentTimeMillis()) else null
+        )
+    }
+
+    suspend fun toggleSongDownloaded(song: CapturedSongEntity) {
+        markSongDownloaded(song.id, !song.isDownloaded)
+    }
+
+    suspend fun updateTelegramDeliveryState(
+        id: Long,
+        state: String,
+        deliveredAtEpochMillis: Long? = null,
+        errorReason: String? = null
+    ) = withContext(Dispatchers.IO) {
+        dao.updateTelegramDeliveryState(
+            id = id,
+            state = state,
+            deliveredAtEpochMillis = deliveredAtEpochMillis,
+            errorReason = errorReason
+        )
     }
 
     suspend fun deleteSong(song: CapturedSongEntity) = withContext(Dispatchers.IO) {
@@ -111,7 +152,7 @@ class SongRepository(private val dao: CapturedSongDao) {
 
     private fun exportToJson(songs: List<CapturedSongEntity>): String {
         val root = JSONObject()
-        root.put("schemaVersion", 1)
+        root.put("schemaVersion", 2)
         root.put("exportedAtEpochMillis", System.currentTimeMillis())
         root.put("count", songs.size)
         val array = JSONArray()
@@ -126,6 +167,11 @@ class SongRepository(private val dao: CapturedSongDao) {
                 put("sourceAppPackage", song.sourceAppPackage ?: JSONObject.NULL)
                 put("isFavorite", song.isFavorite)
                 put("captureCount", song.captureCount)
+                put("isDownloaded", song.isDownloaded)
+                put("downloadedAtEpochMillis", song.downloadedAtEpochMillis ?: JSONObject.NULL)
+                put("telegramDeliveryState", song.telegramDeliveryState)
+                put("telegramDeliveredAtEpochMillis", song.telegramDeliveredAtEpochMillis ?: JSONObject.NULL)
+                put("telegramErrorReason", song.telegramErrorReason ?: JSONObject.NULL)
             }
             array.put(item)
         }
@@ -135,7 +181,7 @@ class SongRepository(private val dao: CapturedSongDao) {
 
     private fun exportToCsv(songs: List<CapturedSongEntity>): String {
         val sb = StringBuilder()
-        sb.appendLine("id,song_title,artist_name,full_raw_title,captured_at_epoch_ms,capture_mode,source_app,is_favorite,capture_count")
+        sb.appendLine("id,song_title,artist_name,full_raw_title,captured_at_epoch_ms,capture_mode,source_app,is_favorite,capture_count,is_downloaded,downloaded_at_epoch_ms,telegram_delivery_state,telegram_delivered_at_epoch_ms,telegram_error_reason")
         for (song in songs) {
             sb.append(song.id).append(',')
                 .append(escapeCsv(song.songTitle)).append(',')
@@ -145,7 +191,12 @@ class SongRepository(private val dao: CapturedSongDao) {
                 .append(escapeCsv(song.captureMode)).append(',')
                 .append(escapeCsv(song.sourceAppPackage ?: "")).append(',')
                 .append(song.isFavorite).append(',')
-                .append(song.captureCount)
+                .append(song.captureCount).append(',')
+                .append(song.isDownloaded).append(',')
+                .append(song.downloadedAtEpochMillis?.toString() ?: "").append(',')
+                .append(escapeCsv(song.telegramDeliveryState)).append(',')
+                .append(song.telegramDeliveredAtEpochMillis?.toString() ?: "").append(',')
+                .append(escapeCsv(song.telegramErrorReason ?: ""))
                 .appendLine()
         }
         return sb.toString()
@@ -176,22 +227,35 @@ class SongRepository(private val dao: CapturedSongDao) {
         val toInsert = mutableListOf<CapturedSongEntity>()
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
-            val rawTitle = obj.optString("fullRawTitle", "").trim()
-            val songTitle = obj.optString("songTitle", rawTitle).trim()
+            val rawTitle = obj.optNullableString("fullRawTitle") ?: ""
+            val songTitle = obj.optNullableString("songTitle") ?: rawTitle
             if (rawTitle.isEmpty() && songTitle.isEmpty()) continue
-            val artistName = obj.optString("artistName", "").trim()
-            val sourcePkg = if (obj.isNull("sourceAppPackage")) null else obj.optString("sourceAppPackage").takeIf { it.isNotBlank() }
+            val artistName = obj.optNullableString("artistName") ?: ""
+            val sourcePkg = obj.optNullableString("sourceAppPackage")
+            val isDownloaded = !obj.isNull("isDownloaded") && obj.optBoolean("isDownloaded", false)
+            val downloadedAt = if (isDownloaded) obj.optNullableLong("downloadedAtEpochMillis") else null
+            val telegramState = obj.optNullableString("telegramDeliveryState")
+                ?: CapturedSongEntity.TELEGRAM_STATE_IDLE
+            val telegramDeliveredAt = obj.optNullableLong("telegramDeliveredAtEpochMillis")
+            val telegramError = obj.optNullableString("telegramErrorReason")
             toInsert.add(
                 CapturedSongEntity(
                     id = 0L,
                     fullRawTitle = rawTitle.ifEmpty { songTitle },
                     songTitle = songTitle.ifEmpty { rawTitle },
                     artistName = artistName,
-                    capturedAtEpochMillis = obj.optLong("capturedAtEpochMillis", System.currentTimeMillis()),
-                    captureMode = obj.optString("captureMode", CapturedSongEntity.CAPTURE_MODE_CIRCLE_TO_SEARCH),
+                    capturedAtEpochMillis = obj.optNullableLong("capturedAtEpochMillis")
+                        ?: System.currentTimeMillis(),
+                    captureMode = obj.optNullableString("captureMode")
+                        ?: CapturedSongEntity.CAPTURE_MODE_CIRCLE_TO_SEARCH,
                     sourceAppPackage = sourcePkg,
-                    isFavorite = obj.optBoolean("isFavorite", false),
-                    captureCount = obj.optInt("captureCount", 1).coerceAtLeast(1)
+                    isFavorite = !obj.isNull("isFavorite") && obj.optBoolean("isFavorite", false),
+                    captureCount = obj.optInt("captureCount", 1).coerceAtLeast(1),
+                    isDownloaded = isDownloaded,
+                    downloadedAtEpochMillis = downloadedAt,
+                    telegramDeliveryState = telegramState,
+                    telegramDeliveredAtEpochMillis = telegramDeliveredAt,
+                    telegramErrorReason = telegramError
                 )
             )
         }
@@ -200,6 +264,20 @@ class SongRepository(private val dao: CapturedSongDao) {
         }
         toInsert.size
     }
+
+    private fun JSONObject.optNullableLong(key: String): Long? =
+        if (!has(key) || isNull(key)) {
+            null
+        } else {
+            (opt(key) as? Number)?.toLong() ?: optString(key).trim().toLongOrNull()
+        }
+
+    private fun JSONObject.optNullableString(key: String): String? =
+        if (has(key) && !isNull(key)) {
+            optString(key).trim().takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
 
     private fun escapeCsv(value: String): String {
         val escaped = value.replace("\"", "\"\"")

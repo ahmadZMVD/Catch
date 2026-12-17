@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -21,7 +22,14 @@ data class CapturedSongEntity(
     val captureMode: String = CAPTURE_MODE_CIRCLE_TO_SEARCH,
     val sourceAppPackage: String? = null,
     val isFavorite: Boolean = false,
-    val captureCount: Int = 1
+    val captureCount: Int = 1,
+    @ColumnInfo(defaultValue = "0")
+    val isDownloaded: Boolean = false,
+    val downloadedAtEpochMillis: Long? = null,
+    @ColumnInfo(defaultValue = "'IDLE'")
+    val telegramDeliveryState: String = TELEGRAM_STATE_IDLE,
+    val telegramDeliveredAtEpochMillis: Long? = null,
+    val telegramErrorReason: String? = null
 ) {
     val displayTitle: String
         get() = songTitle.ifBlank { fullRawTitle }
@@ -37,5 +45,13 @@ data class CapturedSongEntity(
 
     companion object {
         const val CAPTURE_MODE_CIRCLE_TO_SEARCH = "CIRCLE_TO_SEARCH_INTERNAL"
+        const val TELEGRAM_STATE_IDLE = "IDLE"
+        const val TELEGRAM_STATE_QUEUED = "QUEUED"
+        const val TELEGRAM_STATE_RESOLVING = "RESOLVING"
+        const val TELEGRAM_STATE_UPLOADING = "UPLOADING"
+        const val TELEGRAM_STATE_DELIVERED = "DELIVERED"
+        const val TELEGRAM_STATE_NO_MATCH = "NO_MATCH"
+        const val TELEGRAM_STATE_FAILED_RETRYABLE = "FAILED_RETRYABLE"
+        const val TELEGRAM_STATE_AUTH_REQUIRED = "AUTH_REQUIRED"
     }
 }

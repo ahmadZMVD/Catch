@@ -152,6 +152,10 @@ dependencies {
   ksp(libs.androidx.room.compiler)
 }
 
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 tasks.register("collectReleaseApks") {
   dependsOn("assembleRelease")
   doLast {

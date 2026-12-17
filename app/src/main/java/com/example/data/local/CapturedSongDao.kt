@@ -34,7 +34,7 @@ interface CapturedSongDao {
         SELECT * FROM captured_songs
         WHERE LOWER(TRIM(songTitle)) = LOWER(TRIM(:songTitle))
           AND LOWER(TRIM(artistName)) = LOWER(TRIM(:artistName))
-        ORDER BY capturedAtEpochMillis DESC
+        ORDER BY capturedAtEpochMillis DESC, id DESC
         LIMIT 1
         """
     )
@@ -48,6 +48,39 @@ interface CapturedSongDao {
 
     @Update
     suspend fun updateSong(song: CapturedSongEntity)
+
+    @Query("UPDATE captured_songs SET isFavorite = :isFavorite WHERE id = :id")
+    suspend fun updateFavoriteState(id: Long, isFavorite: Boolean)
+
+    @Query(
+        """
+        UPDATE captured_songs
+        SET isDownloaded = :isDownloaded,
+            downloadedAtEpochMillis = :downloadedAtEpochMillis
+        WHERE id = :id
+        """
+    )
+    suspend fun updateDownloadedState(
+        id: Long,
+        isDownloaded: Boolean,
+        downloadedAtEpochMillis: Long?
+    )
+
+    @Query(
+        """
+        UPDATE captured_songs
+        SET telegramDeliveryState = :state,
+            telegramDeliveredAtEpochMillis = :deliveredAtEpochMillis,
+            telegramErrorReason = :errorReason
+        WHERE id = :id
+        """
+    )
+    suspend fun updateTelegramDeliveryState(
+        id: Long,
+        state: String,
+        deliveredAtEpochMillis: Long?,
+        errorReason: String?
+    )
 
     @Delete
     suspend fun deleteSong(song: CapturedSongEntity)
