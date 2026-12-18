@@ -68,7 +68,7 @@ jobs:
         run: python scripts/verify_phase3.py
       - name: Save diagnostics on verification failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: phase3-diagnostics
           retention-days: 7
@@ -90,7 +90,7 @@ jobs:
             exit 1
           fi
           PYTHONPATH=scripts python -c 'import sys, verify_phase3 as gate; sys.exit(0 if gate.signing_failure(sys.stdin.read()) else "Unexpected D4 failure")' < "$log"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: catch-debug-apks
           path: app/build/outputs/apk/debug/app-*-debug.apk
@@ -98,7 +98,7 @@ jobs:
           retention-days: 7
       - name: Publish JUnit XML
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-junit
           path: app/build/test-results/testDebugUnitTest/TEST-*.xml
