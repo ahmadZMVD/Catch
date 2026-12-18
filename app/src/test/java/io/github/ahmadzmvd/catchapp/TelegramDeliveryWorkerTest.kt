@@ -184,7 +184,7 @@ class TelegramDeliveryWorkerTest {
     }
 
     @Test
-    fun `TC-P2-22 TelegramDeliveryWorker transitions song to DELIVERED and marks isDownloaded true on delivery success`() = runBlocking {
+    fun `TC-P2-22 TelegramDeliveryWorker transitions song to DELIVERED and preserves local download state on delivery success`() = runBlocking {
         val song = seedSong()
         val fixedNow = 1_765_929_700_000L
         installDepsWithSink(
@@ -221,8 +221,8 @@ class TelegramDeliveryWorkerTest {
         assertEquals(CapturedSongEntity.TELEGRAM_STATE_DELIVERED, updated.telegramDeliveryState)
         assertEquals(fixedNow, updated.telegramDeliveredAtEpochMillis)
         assertNull(updated.telegramErrorReason)
-        assertTrue(updated.isDownloaded)
-        assertEquals(fixedNow, updated.downloadedAtEpochMillis)
+        assertFalse(updated.isDownloaded)
+        assertNull(updated.downloadedAtEpochMillis)
     }
 
     @Test
@@ -466,6 +466,7 @@ class TelegramDeliveryWorkerTest {
 
         // Tapping row action button when paired enqueues WorkManager unique work
         composeTestRule.onNodeWithTag("song_row_action_button_${song.id}").performClick()
+        composeTestRule.onNodeWithTag("telegram_${song.id}").performClick()
         val deadline = System.currentTimeMillis() + 5_000L
         var enqueued = WorkManager.getInstance(context)
             .getWorkInfosForUniqueWork("deliver_song_${song.id}")

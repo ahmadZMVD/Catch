@@ -29,6 +29,18 @@ open class TelegramWorkScheduler(
         songId: Long,
         initialDelaySeconds: Long = 0L
     ): String {
+        submit(songId, initialDelaySeconds)
+        return uniqueWorkName(songId)
+    }
+
+    suspend fun enqueueTracked(songId: Long): java.util.UUID? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val (id, operation) = submit(songId, 0L)
+        operation.result.get()
+        if (workInfosFlowOverride != null) null else workManagerProvider()
+            .getWorkInfosForUniqueWork(uniqueWorkName(songId)).get().firstOrNull { !it.state.isFinished }?.id ?: id
+    }
+
+    private fun submit(songId: Long, initialDelaySeconds: Long): Pair<java.util.UUID, androidx.work.Operation> {
         val workName = uniqueWorkName(songId)
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -49,12 +61,12 @@ open class TelegramWorkScheduler(
             requestBuilder.setInitialDelay(initialDelaySeconds, TimeUnit.SECONDS)
         }
 
-        workManagerProvider().enqueueUniqueWork(
+        val request = requestBuilder.build()
+        return request.id to workManagerProvider().enqueueUniqueWork(
             workName,
             ExistingWorkPolicy.KEEP,
-            requestBuilder.build()
+            request
         )
-        return workName
     }
 
     open fun observeDeliveryWork(songId: Long): Flow<List<WorkInfo>> {

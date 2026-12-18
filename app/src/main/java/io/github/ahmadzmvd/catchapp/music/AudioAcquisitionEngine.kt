@@ -225,7 +225,15 @@ class AudioAcquisitionEngine(
                     return AcquisitionOutcome.RateLimited(secondCheck.retryAfterSec, secondCheck.reason)
                 }
 
-                else -> Unit
+                is SinkResult.Failed -> {
+                    onStageChanged(AcquisitionStage.Failed(secondCheck.reason, secondCheck.retryable))
+                    return AcquisitionOutcome.Failed(secondCheck.reason, secondCheck.retryable)
+                }
+                is SinkResult.PayloadTooLarge -> {
+                    onStageChanged(AcquisitionStage.Failed(secondCheck.reason, false))
+                    return AcquisitionOutcome.Failed(secondCheck.reason, false)
+                }
+                SinkResult.CacheMiss -> Unit
             }
         }
 

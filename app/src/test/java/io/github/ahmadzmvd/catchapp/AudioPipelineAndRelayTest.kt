@@ -661,6 +661,19 @@ class AudioPipelineAndRelayTest {
         assertTrue(hitOutcome is AcquisitionOutcome.Delivered && hitOutcome.cacheHit)
         assertEquals(listOf(AcquisitionStage.CheckingCache, AcquisitionStage.Completed), hitStages)
 
+        var checks = 0
+        val secondFailure = object : AudioDeliverySink by hitSink {
+            override suspend fun tryCacheFastPath(
+                trackKey: String, idempotencyKey: String, title: String, performer: String, durationSec: Int?
+            ): SinkResult = if (++checks == 1) SinkResult.CacheMiss else SinkResult.Failed("Storage unavailable", true)
+        }
+        val canonicalResult = AudioAcquisitionEngine(metadataResolver, extractor, remuxer, thumbProcessor,
+            secondFailure, cacheDir).acquireAndDeliver(
+            AcquisitionRequest(5L, "M83 - Midnight City", "Midnight City", "", "idem:5")
+        )
+        assertEquals(2, checks)
+        assertEquals(AcquisitionOutcome.Failed("Storage unavailable", true), canonicalResult)
+
         // 2. Cache MISS full pipeline with temp directory cleanup
         var uploadedThumbSize = 0
         var uploadedAudioSize = 0L

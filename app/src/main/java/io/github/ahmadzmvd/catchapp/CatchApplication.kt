@@ -1,6 +1,7 @@
 package io.github.ahmadzmvd.catchapp
 
 import android.app.Application
+import io.github.ahmadzmvd.catchapp.music.*
 import androidx.work.Configuration
 import androidx.work.DelegatingWorkerFactory
 import io.github.ahmadzmvd.catchapp.work.CatchWorkerFactory
@@ -70,6 +71,14 @@ class CatchApplication : Application(), Configuration.Provider {
         )
     }
 
+    val localAudio by lazy { LocalMediaStoreSink(applicationContext) }
+    private val innerTube by lazy { InnerTubeClient(okHttpClient) }
+
+    fun acquisitionEngine(sink: AudioDeliverySink) = AudioAcquisitionEngine(
+        MetadataResolver(okHttpClient, innerTube), AudioStreamExtractor(okHttpClient, innerTube),
+        AudioRemuxer(), ThumbnailProcessor(okHttpClient), sink, cacheDir
+    )
+
     val telegramWorkScheduler: TelegramWorkScheduler by lazy {
         TelegramWorkScheduler(applicationContext)
     }
@@ -84,6 +93,7 @@ class CatchApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        applicationScope.launch(Dispatchers.IO) { localAudio.recoverPending() }
         SongNotificationDispatcher.ensureNotificationChannel(this)
 
         applicationScope.launch {

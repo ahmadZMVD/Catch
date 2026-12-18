@@ -5,24 +5,15 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.github.ahmadzmvd.catchapp.CatchApplication
-import io.github.ahmadzmvd.catchapp.data.local.AppDatabase
 import io.github.ahmadzmvd.catchapp.data.local.CapturedSongEntity
 import io.github.ahmadzmvd.catchapp.data.preferences.UserPreferencesRepository
-import io.github.ahmadzmvd.catchapp.data.preferences.catchSongDataStore
 import io.github.ahmadzmvd.catchapp.data.repository.SongRepository
 import io.github.ahmadzmvd.catchapp.music.AcquisitionOutcome
 import io.github.ahmadzmvd.catchapp.music.AcquisitionRequest
 import io.github.ahmadzmvd.catchapp.music.AcquisitionStage
 import io.github.ahmadzmvd.catchapp.music.AudioAcquisitionEngine
-import io.github.ahmadzmvd.catchapp.music.AudioRemuxer
-import io.github.ahmadzmvd.catchapp.music.AudioStreamExtractor
-import io.github.ahmadzmvd.catchapp.music.InnerTubeClient
-import io.github.ahmadzmvd.catchapp.music.MetadataResolver
 import io.github.ahmadzmvd.catchapp.music.TelegramRelaySink
-import io.github.ahmadzmvd.catchapp.music.ThumbnailProcessor
-import io.github.ahmadzmvd.catchapp.security.EncryptedSecretStore
 import kotlinx.coroutines.CancellationException
-import okhttp3.OkHttpClient
 import java.io.IOException
 
 /**
@@ -105,11 +96,6 @@ class TelegramDeliveryWorker(
                     deliveredAtEpochMillis = now,
                     errorReason = null
                 )
-                deps.songRepository.markSongDownloaded(
-                    id = songId,
-                    downloaded = true,
-                    downloadedAtEpochMillis = now
-                )
                 setProgress(workDataOf(KEY_PROGRESS_STAGE to STAGE_COMPLETED, KEY_PROGRESS_PCT to 100))
                 Result.success(
                     workDataOf(
@@ -127,7 +113,7 @@ class TelegramDeliveryWorker(
                     deliveredAtEpochMillis = null,
                     errorReason = outcome.reason
                 )
-                Result.failure(workDataOf(KEY_ERROR to outcome.reason))
+                Result.failure(workDataOf(KEY_ERROR to outcome.reason, "no_match" to true))
             }
 
             is AcquisitionOutcome.AuthRequired -> {
@@ -138,7 +124,7 @@ class TelegramDeliveryWorker(
                     deliveredAtEpochMillis = null,
                     errorReason = outcome.reason
                 )
-                Result.failure(workDataOf(KEY_ERROR to outcome.reason))
+                Result.failure(workDataOf(KEY_ERROR to outcome.reason, "auth" to true))
             }
 
             is AcquisitionOutcome.RateLimited -> {
@@ -152,7 +138,7 @@ class TelegramDeliveryWorker(
                 if (runAttemptCount < MAX_RETRY_ATTEMPTS) {
                     Result.retry()
                 } else {
-                    Result.failure(workDataOf(KEY_ERROR to msg))
+                    Result.failure(workDataOf(KEY_ERROR to msg, "retry" to true))
                 }
             }
 
@@ -166,62 +152,21 @@ class TelegramDeliveryWorker(
                 if (outcome.retryable && runAttemptCount < MAX_RETRY_ATTEMPTS) {
                     Result.retry()
                 } else {
-                    Result.failure(workDataOf(KEY_ERROR to outcome.reason))
+                    Result.failure(workDataOf(KEY_ERROR to outcome.reason, "retry" to outcome.retryable))
                 }
             }
         }
     }
 
     private suspend fun handleStageProgress(stage: AcquisitionStage) {
-        when (stage) {
-            is AcquisitionStage.CheckingCache -> {
-                setProgress(workDataOf(KEY_PROGRESS_STAGE to "CHECKING_CACHE", KEY_PROGRESS_PCT to 15))
-            }
-            is AcquisitionStage.SearchingMetadata -> {
-                setProgress(workDataOf(KEY_PROGRESS_STAGE to "SEARCHING_METADATA", KEY_PROGRESS_PCT to 25))
-            }
-            is AcquisitionStage.MatchingCandidate -> {
-                setProgress(workDataOf(KEY_PROGRESS_STAGE to "MATCHING_CANDIDATE", KEY_PROGRESS_PCT to 35))
-            }
-            is AcquisitionStage.Downloading -> {
-                val pct = 40 + ((stage.progressPct ?: 0) * 30 / 100)
-                setProgress(workDataOf(KEY_PROGRESS_STAGE to "DOWNLOADING", KEY_PROGRESS_PCT to pct))
-            }
-            is AcquisitionStage.Remuxing -> {
-                setProgress(workDataOf(KEY_PROGRESS_STAGE to "REMUXING", KEY_PROGRESS_PCT to 75))
-            }
-            is AcquisitionStage.Uploading -> {
-                val pct = 80 + ((stage.progressPct ?: 0) * 18 / 100)
-                setProgress(workDataOf(KEY_PROGRESS_STAGE to STAGE_UPLOADING, KEY_PROGRESS_PCT to pct))
-            }
-            is AcquisitionStage.Completed -> {
-                setProgress(workDataOf(KEY_PROGRESS_STAGE to STAGE_COMPLETED, KEY_PROGRESS_PCT to 100))
-            }
-            is AcquisitionStage.Idle,
-            is AcquisitionStage.Failed -> Unit
-        }
+        io.github.ahmadzmvd.catchapp.music.workerProgress(stage, local = false)?.let { setProgress(it) }
     }
 
     private fun buildProductionDependencies(): DeliveryDependencies {
-        val app = applicationContext as? CatchApplication
-        val repo = app?.songRepository
-            ?: SongRepository(AppDatabase.getInstance(applicationContext).capturedSongDao())
-        val prefs = app?.preferencesRepository
-            ?: UserPreferencesRepository(applicationContext.catchSongDataStore)
-        val okHttp = app?.okHttpClient ?: OkHttpClient.Builder().build()
-        val secretStore = app?.encryptedSecretStore
-            ?: EncryptedSecretStore(applicationContext.catchSongDataStore)
-        val relayClient = app?.telegramRelayClient ?: TelegramRelayClient(okHttp)
-
-        val innerTube = InnerTubeClient(okHttp)
-        val engine = AudioAcquisitionEngine(
-            metadataResolver = MetadataResolver(okHttp, innerTube),
-            streamExtractor = AudioStreamExtractor(okHttp, innerTube),
-            audioRemuxer = AudioRemuxer(),
-            thumbnailProcessor = ThumbnailProcessor(okHttp),
-            sink = TelegramRelaySink(relayClient, prefs, secretStore),
-            cacheDir = applicationContext.cacheDir
-        )
+        val app = applicationContext as CatchApplication
+        val repo = app.songRepository
+        val prefs = app.preferencesRepository
+        val engine = app.acquisitionEngine(TelegramRelaySink(app.telegramRelayClient, prefs, app.encryptedSecretStore))
 
         return object : DeliveryDependencies {
             override val songRepository: SongRepository = repo

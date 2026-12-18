@@ -327,6 +327,7 @@ class Phase21HotfixRegressionTest {
             }
         )
         composeTestRule.onNodeWithTag("song_row_action_button_${song.id}").performClick()
+        composeTestRule.onNodeWithTag("telegram_${song.id}").performClick()
         waitUntilWithMainLooper {
             WorkManager.getInstance(context)
                 .getWorkInfosForUniqueWork("deliver_song_${song.id}")
@@ -381,8 +382,9 @@ class Phase21HotfixRegressionTest {
                 viewModel.uiState.value.activeAcquisitionStages[song.id] is AcquisitionStage.CheckingCache
             }
 
-            // Emit DOWNLOADING(64)
+            // A retained terminal job may precede the current one.
             progressFlow.value = listOf(
+                WorkInfo(UUID.randomUUID(), WorkInfo.State.SUCCEEDED, setOf("deliver_song_${song.id}")),
                 WorkInfo(
                     id = workId,
                     state = WorkInfo.State.RUNNING,

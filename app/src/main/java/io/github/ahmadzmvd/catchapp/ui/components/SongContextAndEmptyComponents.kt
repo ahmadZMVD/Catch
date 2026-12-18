@@ -180,6 +180,7 @@ fun SongActionContextSheet(
     onSearchSpotify: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleDownloaded: () -> Unit,
+    saved: Boolean = false,
     onDeleteEntry: () -> Unit
 ) {
     val tokens = LocalBoneTokens.current
@@ -244,8 +245,8 @@ fun SongActionContextSheet(
             )
 
             ContextSheetActionRow(
-                title = if (song.isDownloaded) "Mark as not downloaded" else "Mark as downloaded",
-                subtitle = if (song.isDownloaded) "Restore default card contrast" else "Dim card to mark track as handled",
+                title = if (song.isDownloaded) "Remove manual mark" else "Mark as handled",
+                subtitle = if (saved) "Saved on device. Marks do not change the file." else "A mark changes only the history row.",
                 icon = if (song.isDownloaded) Icons.Outlined.RestartAlt else Icons.Outlined.CheckCircle,
                 testTag = "context_action_toggle_downloaded",
                 onClick = onToggleDownloaded

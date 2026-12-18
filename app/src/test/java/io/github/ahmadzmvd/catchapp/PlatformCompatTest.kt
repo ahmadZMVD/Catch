@@ -1100,10 +1100,10 @@ class PlatformCompatTest {
 
     /**
      * TC-17: Isolated 48.dp song_row_action_button_${song.id} has non-overlapping semantics bounds
-     * relative to titleNode and clicking it dispatches ACTION_VIEW and marks isDownloaded = true.
+     * relative to titleNode and opens a picker. The body dispatches ACTION_VIEW without marking.
      */
     @Test
-    fun `isolated 48dp row action button has non-overlapping bounds and marks song downloaded on click`() {
+    fun `isolated 48dp row action button has non-overlapping bounds and opens the destination picker`() {
         enableCorePermissionsForUiTest()
         val song = runBlocking {
             repository.recordCapturedSong(
@@ -1156,16 +1156,17 @@ class PlatformCompatTest {
         )
 
         composeTestRule.onNodeWithTag("song_row_action_button_${song.id}").performClick()
-        waitUntilWithMainLooper(5_000L) {
-            viewModel.uiState.value.songs.firstOrNull { it.id == song.id }?.isDownloaded == true
-        }
-
+        composeTestRule.onNodeWithTag("local_${song.id}").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("telegram_${song.id}").assertIsDisplayed()
+        assertNull(shadowApp.nextStartedActivity)
+        composeTestRule.onNodeWithTag("song_item_card_${song.id}").performClick()
+        composeTestRule.waitForIdle()
         val updated = viewModel.uiState.value.songs.first { it.id == song.id }
-        assertTrue(updated.isDownloaded)
-        assertNotNull(updated.downloadedAtEpochMillis)
+        assertFalse(updated.isDownloaded)
+        assertNull(updated.downloadedAtEpochMillis)
 
         val startedIntent = shadowApp.nextStartedActivity
-        assertNotNull("Clicking row action button must dispatch ACTION_VIEW", startedIntent)
+        assertNotNull("Clicking the row body must dispatch ACTION_VIEW", startedIntent)
         assertEquals(Intent.ACTION_VIEW, startedIntent.action)
         assertTrue(startedIntent.dataString.orEmpty().contains("google.com/search"))
         assertTrue(startedIntent.dataString.orEmpty().contains("%D8%AF%D8%A7%D9%86%D9%84%D9%88%D8%AF"))
@@ -1176,7 +1177,7 @@ class PlatformCompatTest {
      * when startActivity throws ActivityNotFoundException and becomes true when launch succeeds.
      */
     @Test
-    fun `browser launch gating keeps isDownloaded false on ActivityNotFoundException and marks true on success`() {
+    fun `browser launch gating keeps isDownloaded false on ActivityNotFoundException and on success`() {
         enableCorePermissionsForUiTest()
         val (songFail, songSuccess) = runBlocking {
             val s1 = repository.recordCapturedSong(
@@ -1249,17 +1250,15 @@ class PlatformCompatTest {
         assertFalse("isDownloaded must remain false on action button when launch fails", secondFailedRow.isDownloaded)
         assertNull(secondFailedRow.downloadedAtEpochMillis)
 
-        // 2. Successful launch under normal LocalContext marks isDownloaded == true
+        // 2. Successful launch under normal LocalContext leaves the mark untouched
         useThrowingContext.value = false
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("song_item_card_${songSuccess.id}").performClick()
-        waitUntilWithMainLooper(5_000L) {
-            viewModel.uiState.value.songs.firstOrNull { it.id == songSuccess.id }?.isDownloaded == true
-        }
-        val succeededRow = viewModel.uiState.value.songs.first { it.id == songSuccess.id }
-        assertTrue(succeededRow.isDownloaded)
-        assertNotNull(succeededRow.downloadedAtEpochMillis)
+        composeTestRule.waitForIdle()
+        val succeededRow = runBlocking { repository.getSongById(songSuccess.id)!! }
+        assertFalse(succeededRow.isDownloaded)
+        assertNull(succeededRow.downloadedAtEpochMillis)
     }
 
     /**
@@ -1306,7 +1305,7 @@ class PlatformCompatTest {
 
         composeTestRule.onNodeWithTag("song_context_sheet").assertIsDisplayed()
         composeTestRule.onNodeWithTag("context_action_toggle_downloaded").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Mark as downloaded").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Mark as handled").assertIsDisplayed()
         composeTestRule.onNodeWithText("Save to Favorites").assertIsDisplayed()
 
         // 2. Live selectedSongIdForContextSheet update while sheet remains open
@@ -1335,7 +1334,7 @@ class PlatformCompatTest {
         composeTestRule.onNodeWithTag("song_item_card_${song.id}").performTouchInput { longClick() }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Mark as not downloaded").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Remove manual mark").assertIsDisplayed()
         composeTestRule.onNodeWithTag("context_action_toggle_downloaded").performClick()
         waitUntilWithMainLooper(5_000L) {
             viewModel.uiState.value.songs.firstOrNull { it.id == song.id }?.isDownloaded == false

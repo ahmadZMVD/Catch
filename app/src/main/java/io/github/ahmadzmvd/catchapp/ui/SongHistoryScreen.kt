@@ -1,6 +1,16 @@
 package io.github.ahmadzmvd.catchapp.ui
 
 import android.Manifest
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import io.github.ahmadzmvd.catchapp.ui.components.DownloadTray
+import io.github.ahmadzmvd.catchapp.ui.components.UnifiedRowDownloadAction
+import io.github.ahmadzmvd.catchapp.ui.components.status
 import io.github.ahmadzmvd.catchapp.oem.LaunchResult
 import io.github.ahmadzmvd.catchapp.oem.SettingsDestination
 import android.content.Intent
@@ -155,6 +165,16 @@ fun SongHistoryScreen(
     var selectedSongIdForContextSheet by rememberSaveable { mutableStateOf<Long?>(null) }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
 
+    val listState = rememberLazyListState()
+    var expandedDownloadRowId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var expandedBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    LaunchedEffect(listState.isScrollInProgress, uiState.songs, showSettingsSheet, selectedSongIdForContextSheet) {
+        if (listState.isScrollInProgress || showSettingsSheet || selectedSongIdForContextSheet != null ||
+            uiState.songs.none { it.id == expandedDownloadRowId }) expandedDownloadRowId = null
+    }
+    BackHandler(enabled = expandedDownloadRowId != null && !showSettingsSheet && selectedSongIdForContextSheet == null) {
+        expandedDownloadRowId = null
+    }
     val contextSong = selectedSongIdForContextSheet?.let { id ->
         uiState.songs.firstOrNull { it.id == id }
     }
@@ -165,7 +185,7 @@ fun SongHistoryScreen(
     }
 
     BackHandler(
-        enabled = uiState.isSearchVisible && !showSettingsSheet && selectedSongIdForContextSheet == null
+        enabled = expandedDownloadRowId == null && uiState.isSearchVisible && !showSettingsSheet && selectedSongIdForContextSheet == null
     ) {
         focusManager.clearFocus()
         keyboardController?.hide()
@@ -194,6 +214,12 @@ fun SongHistoryScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(tokens.backgroundPrimary)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(false, PointerEventPass.Initial)
+                    if (expandedBounds?.contains(down.position) != true) expandedDownloadRowId = null
+                }
+            }
     ) {
         val horizontalMargin = (maxWidth * 0.055f).coerceIn(20.dp, 24.dp)
         val extraTopSafetyClearance = (maxHeight * 0.022f).coerceAtLeast(20.dp)
@@ -373,6 +399,7 @@ fun SongHistoryScreen(
                     .padding(innerPadding)
             ) {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .widthIn(max = 680.dp)
                         .fillMaxSize()
@@ -474,6 +501,7 @@ fun SongHistoryScreen(
                                 val dismissState = rememberSwipeToDismissBoxState(
                                     confirmValueChange = { value ->
                                         if (value == SwipeToDismissBoxValue.EndToStart) {
+                                            expandedDownloadRowId = null
                                             viewModel.deleteSong(currentSong)
                                             true
                                         } else {
@@ -487,6 +515,9 @@ fun SongHistoryScreen(
                                     }
                                 }
 
+                                LaunchedEffect(dismissState.targetValue) {
+                                    if (dismissState.targetValue != SwipeToDismissBoxValue.Settled) expandedDownloadRowId = null
+                                }
                                 SwipeToDismissBox(
                                     state = dismissState,
                                     enableDismissFromStartToEnd = false,
@@ -514,27 +545,35 @@ fun SongHistoryScreen(
                                         )
                                     )
                                 ) {
-                                    val launchDownloadAndMark = {
-                                        if (PersianDownloadBrowserLauncher.launchPersianDownloadSearch(
-                                                context = context,
-                                                song = song
-                                            )
-                                        ) {
-                                            viewModel.markSongDownloaded(song, downloaded = true)
-                                        }
-                                    }
-                                    val onRowActionClick = {
-                                        if (uiState.isTelegramDeliveryConfigured) {
-                                            viewModel.requestTelegramDelivery(song)
-                                        } else {
-                                            launchDownloadAndMark()
-                                        }
-                                    }
+                                    val progress = uiState.acquisitions[song.id] ?: SongAcquisitionProgress()
+                                    val expanded = expandedDownloadRowId == song.id
                                     CapturedSongRowCard(
                                         song = song,
                                         isTelegramPaired = uiState.isTelegramDeliveryConfigured,
-                                        onClickDownloadSearch = launchDownloadAndMark,
-                                        onClickActionButton = onRowActionClick,
+                                        row = RowAcquisitionUiState(progress, song.id in uiState.savedIds),
+                                        expanded = expanded,
+                                        modifier = Modifier.onGloballyPositioned {
+                                            if (expanded) expandedBounds = it.boundsInRoot()
+                                        },
+                                        onClickDownloadSearch = {
+                                            expandedDownloadRowId = null
+                                            PersianDownloadBrowserLauncher.launchPersianDownloadSearch(context, song)
+                                        },
+                                        onClickActionButton = {
+                                            expandedDownloadRowId = if (expanded) null else song.id
+                                        },
+                                        onSelect = { destination ->
+                                            expandedDownloadRowId = null
+                                            val stage = progress.stage(destination)
+                                            when {
+                                                stage.active -> viewModel.cancelAcquisition(AcquisitionKey(song.id, destination))
+                                                destination == AcquisitionDestination.LOCAL_DEVICE -> viewModel.requestLocalDownload(song)
+                                                !uiState.isTelegramDeliveryConfigured ||
+                                                    (stage is io.github.ahmadzmvd.catchapp.music.AcquisitionStage.Failed &&
+                                                        stage.authRequired) -> showSettingsSheet = true
+                                                else -> viewModel.requestTelegramDelivery(song)
+                                            }
+                                        },
                                         onLongClickContext = {
                                             selectedSongIdForContextSheet = song.id
                                         }
@@ -690,11 +729,10 @@ fun SongHistoryScreen(
     if (contextSong != null) {
         SongActionContextSheet(
             song = contextSong,
+            saved = contextSong.id in uiState.savedIds,
             onDismiss = { selectedSongIdForContextSheet = null },
             onSearchPersianDownload = {
-                if (PersianDownloadBrowserLauncher.launchPersianDownloadSearch(context, contextSong)) {
-                    viewModel.markSongDownloaded(contextSong, downloaded = true)
-                }
+                PersianDownloadBrowserLauncher.launchPersianDownloadSearch(context, contextSong)
                 selectedSongIdForContextSheet = null
             },
             onCopySongName = {
@@ -865,7 +903,11 @@ fun CapturedSongRowCard(
     isTelegramPaired: Boolean = false,
     onClickDownloadSearch: () -> Unit,
     onLongClickContext: () -> Unit,
-    onClickActionButton: () -> Unit = onClickDownloadSearch
+    onClickActionButton: () -> Unit,
+    onSelect: (AcquisitionDestination) -> Unit,
+    expanded: Boolean,
+    row: RowAcquisitionUiState = RowAcquisitionUiState(),
+    modifier: Modifier = Modifier
 ) {
     val tokens = LocalBoneTokens.current
     val cardBg = if (song.isDownloaded) tokens.cardDownloadedSurface else tokens.cardSurface
@@ -895,12 +937,17 @@ fun CapturedSongRowCard(
         }
     }
 
+    val marker = if (row.saved) "Saved" else if (song.isDownloaded) "Marked" else null
+    val delivered = if (song.telegramDeliveryState == CapturedSongEntity.TELEGRAM_STATE_DELIVERED)
+        "Telegram delivered" else null
+    val status = AcquisitionDestination.entries.firstOrNull { row.progress.stage(it).active }
+        ?.let { row.progress.status(it) }
     Surface(
         color = cardBg,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(0.75.dp, tokens.borderHairline),
         shadowElevation = 0.dp,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
@@ -912,128 +959,64 @@ fun CapturedSongRowCard(
             }
             .testTag("song_item_card_${song.id}")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
+        Column {
+            Row(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(tokens.iconBadgeSurface),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.MusicNote,
-                    contentDescription = null,
-                    tint = badgeTint,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = song.displayTitle,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.3).sp
-                    ),
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = subtitleLine,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Normal
-                    ),
-                    color = metaColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(modifier = Modifier.width(4.dp))
-
-            val actionDescription = if (!isTelegramPaired) {
-                "Search download for ${song.displayTitle}"
-            } else {
-                when (song.telegramDeliveryState) {
-                    CapturedSongEntity.TELEGRAM_STATE_DELIVERED ->
-                        "Delivered ${song.displayTitle} to Telegram"
-                    CapturedSongEntity.TELEGRAM_STATE_QUEUED,
-                    CapturedSongEntity.TELEGRAM_STATE_RESOLVING,
-                    CapturedSongEntity.TELEGRAM_STATE_UPLOADING ->
-                        "Delivering ${song.displayTitle} to Telegram"
-                    CapturedSongEntity.TELEGRAM_STATE_NO_MATCH,
-                    CapturedSongEntity.TELEGRAM_STATE_FAILED_RETRYABLE,
-                    CapturedSongEntity.TELEGRAM_STATE_AUTH_REQUIRED ->
-                        "Retry Telegram delivery for ${song.displayTitle}"
-                    else ->
-                        "Send ${song.displayTitle} to Telegram"
-                }
-            }
-
-            IconButton(
-                onClick = onClickActionButton,
-                modifier = Modifier
-                    .size(48.dp)
-                    .semantics {
-                        contentDescription = actionDescription
-                    }
-                    .testTag("song_row_action_button_${song.id}")
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(tokens.iconBadgeSurface),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!isTelegramPaired) {
-                        Text(
-                            text = "\u2197",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = titleColor,
-                            modifier = Modifier.clearAndSetSemantics {}
-                        )
-                    } else {
-                        val (iconVec, iconTint) = when (song.telegramDeliveryState) {
-                            CapturedSongEntity.TELEGRAM_STATE_DELIVERED ->
-                                Icons.Default.Check to tokens.statusReady
-                            CapturedSongEntity.TELEGRAM_STATE_QUEUED,
-                            CapturedSongEntity.TELEGRAM_STATE_RESOLVING,
-                            CapturedSongEntity.TELEGRAM_STATE_UPLOADING ->
-                                Icons.Outlined.Sync to tokens.accentInteractive
-                            CapturedSongEntity.TELEGRAM_STATE_NO_MATCH,
-                            CapturedSongEntity.TELEGRAM_STATE_FAILED_RETRYABLE,
-                            CapturedSongEntity.TELEGRAM_STATE_AUTH_REQUIRED ->
-                                Icons.Outlined.ErrorOutline to tokens.accentInteractive
-                            else ->
-                                Icons.AutoMirrored.Outlined.Send to titleColor
-                        }
-                        Icon(
-                            imageVector = iconVec,
-                            contentDescription = null,
-                            tint = iconTint,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.MusicNote,
+                        contentDescription = null,
+                        tint = badgeTint,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = song.displayTitle,
+                        modifier = Modifier.testTag("title_${song.id}"),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.3).sp
+                        ),
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = listOfNotNull(status, marker, delivered, subtitleLine).joinToString(" \u2022 "),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Normal
+                        ),
+                        color = metaColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
+                UnifiedRowDownloadAction(song.id, song.displayTitle, row.progress, expanded, onClickActionButton)
             }
+            DownloadTray(song.id, expanded, isTelegramPaired, row.progress, onSelect)
         }
     }
 }

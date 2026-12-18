@@ -20,7 +20,13 @@ import io.github.ahmadzmvd.catchapp.music.AcquisitionStage
 import io.github.ahmadzmvd.catchapp.security.EncryptedSecretStore
 import io.github.ahmadzmvd.catchapp.service.CircleToSearchInternalAudioEngine
 import io.github.ahmadzmvd.catchapp.telegram.PairingOutcome
-import io.github.ahmadzmvd.catchapp.telegram.TelegramDeliveryWorker
+import io.github.ahmadzmvd.catchapp.music.LocalDownloadWorkScheduler
+import androidx.work.WorkManager
+import java.util.UUID
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
 import io.github.ahmadzmvd.catchapp.telegram.TelegramPairingManager
 import io.github.ahmadzmvd.catchapp.telegram.TelegramWorkScheduler
 import io.github.ahmadzmvd.catchapp.util.SystemHealthStatus
@@ -65,6 +71,8 @@ data class CatchSongUiState(
     val telegramCustomChatId: String = "",
     val hasCustomBotToken: Boolean = false,
     val pairingUiState: PairingOutcome? = null,
+    val acquisitions: Map<Long, SongAcquisitionProgress> = emptyMap(),
+    val savedIds: Set<Long> = emptySet(),
     val activeAcquisitionStages: Map<Long, AcquisitionStage> = emptyMap()
 ) {
     val isTelegramDeliveryConfigured: Boolean
@@ -100,9 +108,12 @@ class CatchViewModel(
     private val exportedPreviewFlow = MutableStateFlow<Pair<String, String>?>(null)
     private val bannerMessageFlow = MutableStateFlow<String?>(null)
     private val pairingUiStateFlow = MutableStateFlow<PairingOutcome?>(null)
-    private val activeAcquisitionStagesFlow = MutableStateFlow<Map<Long, AcquisitionStage>>(emptyMap())
+    private val acquisitions = MutableStateFlow<Map<Long, SongAcquisitionProgress>>(emptyMap())
+    private val localScheduler = LocalDownloadWorkScheduler(appContext)
+    private val telegram = workScheduler ?: TelegramWorkScheduler(appContext)
+    private val saveEpoch = MutableStateFlow(0L)
     private var activePairingJob: Job? = null
-    private val deliveryObserverJobs = mutableMapOf<Long, Job>()
+    private val deliveryObserverJobs = mutableMapOf<AcquisitionKey, Job>()
 
     private val filteredSongsFlow = combine(
         searchQueryFlow,
@@ -123,6 +134,12 @@ class CatchViewModel(
         val result = evaluateHealth(appContext, prefs)
         result.takeIf { requestId == healthRefreshTrigger.value }
     }.filterNotNull().flowOn(Dispatchers.IO)
+
+    private val savedIds = combine(filteredSongsFlow, healthRefreshTrigger, saveEpoch) { songs, _, _ ->
+        songs
+    }.mapLatest { songs ->
+        (appContext.applicationContext as? CatchApplication)?.localAudio?.savedIds(songs).orEmpty()
+    }
 
     val uiState: StateFlow<CatchSongUiState> = combine(
         filteredSongsFlow,
@@ -152,7 +169,7 @@ class CatchViewModel(
             bannerMessageFlow,
             combine(
                 pairingUiStateFlow,
-                activeAcquisitionStagesFlow,
+                acquisitions.combine(savedIds) { states, saved -> states to saved },
                 secretStore?.hasCustomBotTokenFlow ?: flowOf(false)
             ) { p, stages, hasCustomToken ->
                 Triple(p, stages, hasCustomToken)
@@ -191,7 +208,9 @@ class CatchViewModel(
             telegramCustomChatId = prefs.telegramCustomChatId,
             hasCustomBotToken = hasCustomToken,
             pairingUiState = pairingOutcome,
-            activeAcquisitionStages = stages
+            acquisitions = stages.first,
+            savedIds = stages.second,
+            activeAcquisitionStages = stages.first.mapValues { it.value.telegramStage }.filterValues { it.active }
         )
     }.stateIn(
         scope = viewModelScope,
@@ -422,64 +441,74 @@ class CatchViewModel(
         stateMachine.clearDiagnosticLogs()
     }
 
-    fun requestTelegramDelivery(song: CapturedSongEntity) {
+    init {
+        // Only restore live jobs. A terminal entry in WorkManager history is not a new request.
         viewModelScope.launch {
-            songRepository.updateTelegramDeliveryState(
-                id = song.id,
-                state = CapturedSongEntity.TELEGRAM_STATE_QUEUED,
-                deliveredAtEpochMillis = null,
-                errorReason = null
-            )
-            activeAcquisitionStagesFlow.update { current ->
-                current + (song.id to AcquisitionStage.CheckingCache)
+            val live = withContext(Dispatchers.IO) {
+                val manager = WorkManager.getInstance(appContext)
+                (manager.getWorkInfosByTag(TelegramWorkScheduler.TAG_TELEGRAM_DELIVERY).get() +
+                    manager.getWorkInfosByTag(LocalDownloadWorkScheduler.TAG).get()).filterNot { it.state.isFinished }
             }
-            val scheduler = workScheduler ?: TelegramWorkScheduler(appContext)
-            scheduler.enqueueDelivery(song.id)
-
-            deliveryObserverJobs.remove(song.id)?.cancel()
-            var observerJob: Job? = null
-            observerJob = viewModelScope.launch {
-                try {
-                    scheduler.observeDeliveryWork(song.id).collect { infos ->
-                        val info = infos.firstOrNull() ?: return@collect
-                        if (info.state.isFinished) {
-                            activeAcquisitionStagesFlow.update { it - song.id }
-                            deliveryObserverJobs.remove(song.id)
-                            observerJob?.cancel()
-                            return@collect
-                        }
-                        val stageName = info.progress.getString(TelegramDeliveryWorker.KEY_PROGRESS_STAGE)
-                        val pct = info.progress.getInt(TelegramDeliveryWorker.KEY_PROGRESS_PCT, -1)
-                            .takeIf { it >= 0 }
-                        val mappedStage = mapWorkProgressStage(stageName, pct)
-                        if (mappedStage != null) {
-                            activeAcquisitionStagesFlow.update { current ->
-                                current + (song.id to mappedStage)
-                            }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    activeAcquisitionStagesFlow.update { it - song.id }
-                    deliveryObserverJobs.remove(song.id)
-                }
+            for (info in live) {
+                val local = LocalDownloadWorkScheduler.TAG in info.tags
+                val prefix = if (local) "local_download_song_" else "deliver_song_"
+                val id = info.tags.firstOrNull { it.startsWith(prefix) }?.removePrefix(prefix)?.toLongOrNull() ?: continue
+                val destination = if (local) AcquisitionDestination.LOCAL_DEVICE else AcquisitionDestination.TELEGRAM
+                observe(AcquisitionKey(id, destination), info.id)
             }
-            deliveryObserverJobs[song.id] = observerJob
         }
     }
 
-    private fun mapWorkProgressStage(stageName: String?, pct: Int?): AcquisitionStage? {
-        return when (stageName) {
-            "CHECKING_CACHE" -> AcquisitionStage.CheckingCache
-            "RESOLVING", "SEARCHING_METADATA", "RESOLVING_METADATA" -> AcquisitionStage.SearchingMetadata
-            "MATCHING_CANDIDATE" -> AcquisitionStage.MatchingCandidate
-            "DOWNLOADING" -> AcquisitionStage.Downloading(pct)
-            "REMUXING" -> AcquisitionStage.Remuxing
-            "UPLOADING" -> AcquisitionStage.Uploading(pct)
-            "COMPLETED" -> AcquisitionStage.Completed
-            else -> null
+    fun requestTelegramDelivery(song: CapturedSongEntity) =
+        observe(AcquisitionKey(song.id, AcquisitionDestination.TELEGRAM))
+
+    fun requestLocalDownload(song: CapturedSongEntity) =
+        observe(AcquisitionKey(song.id, AcquisitionDestination.LOCAL_DEVICE))
+
+    fun cancelAcquisition(key: AcquisitionKey) {
+        if (key.destination == AcquisitionDestination.LOCAL_DEVICE) localScheduler.cancel(key.songId)
+        else telegram.cancelDelivery(key.songId)
+    }
+
+    private fun observe(key: AcquisitionKey, restored: UUID? = null) {
+        if (key in deliveryObserverJobs) return
+        val id = key.songId
+        val local = key.destination == AcquisitionDestination.LOCAL_DEVICE
+        fun publish(stage: AcquisitionStage, attempt: Int = 0) {
+            acquisitions.update { entries ->
+                val old = entries[id] ?: SongAcquisitionProgress()
+                val next = if (local) old.copy(localStage = stage, localAttempt = attempt)
+                    else old.copy(telegramStage = stage, telegramAttempt = attempt)
+                if (next == SongAcquisitionProgress()) entries - id else entries + (id to next)
+            }
         }
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val observer = coroutineContext[Job]
+            try {
+                publish(AcquisitionStage.CheckingCache)
+                if (!local && restored == null) {
+                    songRepository.updateTelegramDeliveryState(id, CapturedSongEntity.TELEGRAM_STATE_QUEUED, null, null)
+                }
+                var owner = restored ?: if (local) localScheduler.enqueue(id) else telegram.enqueueTracked(id)
+                val flow = if (local) localScheduler.observe(id) else telegram.observeDeliveryWork(id)
+                flow.first { infos ->
+                    val info = selectWork(infos, owner) ?: return@first false
+                    if (deliveryObserverJobs[key] !== observer) return@first true
+                    owner = info.id
+                    publish(info.deliveryStage(), info.runAttemptCount + 1)
+                    info.state.isFinished
+                }
+                if (local) saveEpoch.update { it + 1 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (deliveryObserverJobs[key] === observer) publish(AcquisitionStage.Failed("Work unavailable", true))
+            } finally {
+                if (deliveryObserverJobs[key] === observer) deliveryObserverJobs.remove(key)
+            }
+        }
+        deliveryObserverJobs[key] = job
+        job.start()
     }
 
     private suspend fun persistTelegramRelayConfig(
@@ -623,7 +652,7 @@ class CatchViewModel(
 
     override fun onCleared() {
         activePairingJob?.cancel()
-        deliveryObserverJobs.values.forEach { it.cancel() }
+        deliveryObserverJobs.values.toList().forEach { it.cancel() }
         deliveryObserverJobs.clear()
         super.onCleared()
     }
