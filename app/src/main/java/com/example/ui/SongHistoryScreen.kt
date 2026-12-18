@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -51,14 +53,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -506,10 +512,18 @@ fun SongHistoryScreen(
                                             viewModel.markSongDownloaded(song, downloaded = true)
                                         }
                                     }
+                                    val onRowActionClick = {
+                                        if (uiState.telegramPaired) {
+                                            viewModel.requestTelegramDelivery(song)
+                                        } else {
+                                            launchDownloadAndMark()
+                                        }
+                                    }
                                     CapturedSongRowCard(
                                         song = song,
+                                        isTelegramPaired = uiState.telegramPaired,
                                         onClickDownloadSearch = launchDownloadAndMark,
-                                        onClickActionButton = launchDownloadAndMark,
+                                        onClickActionButton = onRowActionClick,
                                         onLongClickContext = {
                                             selectedSongIdForContextSheet = song.id
                                         }
@@ -715,7 +729,27 @@ fun SongHistoryScreen(
             onImportJson = { json -> viewModel.importBackupJson(json) {} },
             onRunSampleCapture = { viewModel.runDiagnosticSampleCapture() },
             onClearDiagnosticLogs = { viewModel.clearDiagnosticLogs() },
-            onClearAllHistory = { viewModel.clearAllHistory() }
+            onClearAllHistory = { viewModel.clearAllHistory() },
+            onSaveTelegramConfig = { relayUrl, botUsername, useOwnBot, customToken, customChatId ->
+                viewModel.saveTelegramRelayConfig(
+                    relayUrl = relayUrl,
+                    botUsername = botUsername,
+                    useOwnBot = useOwnBot,
+                    customBotToken = customToken,
+                    customChatId = customChatId
+                )
+            },
+            onConnectTelegramBot = {
+                viewModel.startTelegramPairing { deepLinkUrl ->
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUrl)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    }
+                }
+            },
+            onDisconnectTelegram = { viewModel.disconnectTelegram() }
         )
     }
 }
@@ -801,6 +835,7 @@ fun BottomCircularCatchNowButton(
 @Composable
 fun CapturedSongRowCard(
     song: CapturedSongEntity,
+    isTelegramPaired: Boolean = false,
     onClickDownloadSearch: () -> Unit,
     onLongClickContext: () -> Unit,
     onClickActionButton: () -> Unit = onClickDownloadSearch
@@ -903,12 +938,31 @@ fun CapturedSongRowCard(
 
             Spacer(modifier = Modifier.width(4.dp))
 
+            val actionDescription = if (!isTelegramPaired) {
+                "Search download for ${song.displayTitle}"
+            } else {
+                when (song.telegramDeliveryState) {
+                    CapturedSongEntity.TELEGRAM_STATE_DELIVERED ->
+                        "Delivered ${song.displayTitle} to Telegram"
+                    CapturedSongEntity.TELEGRAM_STATE_QUEUED,
+                    CapturedSongEntity.TELEGRAM_STATE_RESOLVING,
+                    CapturedSongEntity.TELEGRAM_STATE_UPLOADING ->
+                        "Delivering ${song.displayTitle} to Telegram"
+                    CapturedSongEntity.TELEGRAM_STATE_NO_MATCH,
+                    CapturedSongEntity.TELEGRAM_STATE_FAILED_RETRYABLE,
+                    CapturedSongEntity.TELEGRAM_STATE_AUTH_REQUIRED ->
+                        "Retry Telegram delivery for ${song.displayTitle}"
+                    else ->
+                        "Send ${song.displayTitle} to Telegram"
+                }
+            }
+
             IconButton(
                 onClick = onClickActionButton,
                 modifier = Modifier
                     .size(48.dp)
                     .semantics {
-                        contentDescription = "Search download for ${song.displayTitle}"
+                        contentDescription = actionDescription
                     }
                     .testTag("song_row_action_button_${song.id}")
             ) {
@@ -919,15 +973,38 @@ fun CapturedSongRowCard(
                         .background(tokens.iconBadgeSurface),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "\u2197",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = titleColor,
-                        modifier = Modifier.clearAndSetSemantics {}
-                    )
+                    if (!isTelegramPaired) {
+                        Text(
+                            text = "\u2197",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = titleColor,
+                            modifier = Modifier.clearAndSetSemantics {}
+                        )
+                    } else {
+                        val (iconVec, iconTint) = when (song.telegramDeliveryState) {
+                            CapturedSongEntity.TELEGRAM_STATE_DELIVERED ->
+                                Icons.Default.Check to tokens.statusReady
+                            CapturedSongEntity.TELEGRAM_STATE_QUEUED,
+                            CapturedSongEntity.TELEGRAM_STATE_RESOLVING,
+                            CapturedSongEntity.TELEGRAM_STATE_UPLOADING ->
+                                Icons.Outlined.Sync to tokens.accentInteractive
+                            CapturedSongEntity.TELEGRAM_STATE_NO_MATCH,
+                            CapturedSongEntity.TELEGRAM_STATE_FAILED_RETRYABLE,
+                            CapturedSongEntity.TELEGRAM_STATE_AUTH_REQUIRED ->
+                                Icons.Outlined.ErrorOutline to tokens.accentInteractive
+                            else ->
+                                Icons.AutoMirrored.Outlined.Send to titleColor
+                        }
+                        Icon(
+                            imageVector = iconVec,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
             }
         }

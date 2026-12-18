@@ -25,9 +25,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -57,12 +60,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.preferences.AppThemeMode
 import com.example.data.repository.BackupExportFormat
+import com.example.telegram.PairingOutcome
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalBoneTokens
 import java.text.SimpleDateFormat
@@ -83,13 +88,28 @@ fun SettingsBottomSheet(
     onImportJson: (String) -> Unit,
     onRunSampleCapture: () -> Unit,
     onClearDiagnosticLogs: () -> Unit,
-    onClearAllHistory: () -> Unit
+    onClearAllHistory: () -> Unit,
+    onSaveTelegramConfig: (
+        relayUrl: String,
+        botUsername: String,
+        useOwnBot: Boolean,
+        customBotToken: String?,
+        customChatId: String
+    ) -> Unit = { _, _, _, _, _ -> },
+    onConnectTelegramBot: () -> Unit = {},
+    onDisconnectTelegram: () -> Unit = {}
 ) {
     val tokens = LocalBoneTokens.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showImportField by remember { mutableStateOf(false) }
     var importJsonInput by remember { mutableStateOf("") }
+    var relayUrlInput by remember(uiState.telegramRelayUrl) { mutableStateOf(uiState.telegramRelayUrl) }
+    var botUsernameInput by remember(uiState.telegramBotUsername) { mutableStateOf(uiState.telegramBotUsername) }
+    var useOwnBotChecked by remember(uiState.telegramUseOwnBot) { mutableStateOf(uiState.telegramUseOwnBot) }
+    var customChatIdInput by remember(uiState.telegramCustomChatId) { mutableStateOf(uiState.telegramCustomChatId) }
+    var customBotTokenInput by remember { mutableStateOf("") }
+    var showAdvancedOwnBot by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -175,7 +195,340 @@ fun SettingsBottomSheet(
                 }
             }
 
-            // 2. Circle to Search (Internal Audio) Engine Status
+            // 2. Telegram Music Delivery
+            SectionHeader("TELEGRAM MUSIC DELIVERY")
+            Surface(
+                color = tokens.cardSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(0.75.dp, tokens.borderHairline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_telegram_section")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Bot Relay Delivery",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                            color = tokens.textPrimary
+                        )
+                        Surface(
+                            color = if (uiState.telegramPaired) tokens.statusReadyBg else tokens.iconBadgeSurface,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.testTag("telegram_connection_badge")
+                        ) {
+                            Text(
+                                text = if (uiState.telegramPaired) "Connected" else "Not connected",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (uiState.telegramPaired) tokens.statusReady else tokens.textSecondary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = relayUrlInput,
+                        onValueChange = { relayUrlInput = it },
+                        singleLine = true,
+                        label = {
+                            Text(
+                                text = "Relay HTTPS URL",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textSecondary
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = "https://relay.example.com",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textTertiary
+                            )
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = tokens.accentPrimary,
+                            unfocusedBorderColor = tokens.borderHairline,
+                            focusedTextColor = tokens.textPrimary,
+                            unfocusedTextColor = tokens.textPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("telegram_relay_url_input")
+                    )
+
+                    OutlinedTextField(
+                        value = botUsernameInput,
+                        onValueChange = { botUsernameInput = it },
+                        singleLine = true,
+                        label = {
+                            Text(
+                                text = "Bot Username",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textSecondary
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = "CatchMusicBot",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textTertiary
+                            )
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = tokens.accentPrimary,
+                            unfocusedBorderColor = tokens.borderHairline,
+                            focusedTextColor = tokens.textPrimary,
+                            unfocusedTextColor = tokens.textPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("telegram_bot_username_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = tokens.accentPrimary,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onSaveTelegramConfig(
+                                        relayUrlInput,
+                                        botUsernameInput,
+                                        useOwnBotChecked,
+                                        customBotTokenInput.takeIf { it.isNotBlank() },
+                                        customChatIdInput
+                                    )
+                                    customBotTokenInput = ""
+                                    onConnectTelegramBot()
+                                }
+                                .testTag("connect_telegram_bot_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.Send,
+                                    contentDescription = null,
+                                    tint = tokens.accentOnPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Connect Telegram Bot",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.accentOnPrimary
+                                )
+                            }
+                        }
+
+                        if (uiState.telegramPaired) {
+                            Surface(
+                                color = tokens.backgroundPrimary,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(0.75.dp, tokens.borderHairline),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onDisconnectTelegram() }
+                                    .testTag("disconnect_telegram_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Disconnect",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = tokens.accentInteractive
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    when (val pairingState = uiState.pairingUiState) {
+                        is PairingOutcome.Pending -> {
+                            Text(
+                                text = "Waiting for /start confirmation in Telegram...",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                                color = tokens.accentInteractive
+                            )
+                        }
+                        is PairingOutcome.Expired -> {
+                            Text(
+                                text = "Pairing session expired. Tap Connect Telegram Bot to try again.",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                                color = tokens.accentInteractive
+                            )
+                        }
+                        is PairingOutcome.Failed -> {
+                            Text(
+                                text = pairingState.message,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                                color = tokens.accentInteractive
+                            )
+                        }
+                        else -> Unit
+                    }
+
+                    HorizontalDivider(thickness = 0.75.dp, color = tokens.borderHairline)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showAdvancedOwnBot = !showAdvancedOwnBot }
+                            .padding(vertical = 4.dp)
+                            .testTag("toggle_own_bot_advanced"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Advanced: Own Bot Token",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.textSecondary
+                        )
+                        Icon(
+                            imageVector = if (showAdvancedOwnBot) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = "Toggle Own Bot Token settings",
+                            tint = tokens.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    if (showAdvancedOwnBot) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Use Own BotFather Token",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp),
+                                    color = tokens.textPrimary
+                                )
+                                Text(
+                                    text = "Stored encrypted via Android Keystore and never displayed in plaintext.",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
+                                    color = tokens.textSecondary
+                                )
+                            }
+                            Switch(
+                                checked = useOwnBotChecked,
+                                onCheckedChange = { useOwnBotChecked = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = tokens.accentOnPrimary,
+                                    checkedTrackColor = tokens.accentPrimary
+                                ),
+                                modifier = Modifier.testTag("switch_use_own_bot")
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = customBotTokenInput,
+                            onValueChange = { customBotTokenInput = it },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            label = {
+                                Text(
+                                    text = "BotFather Token (write-only)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tokens.textSecondary
+                                )
+                            },
+                            placeholder = {
+                                Text(
+                                    text = "Enter new token to save encrypted",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tokens.textTertiary
+                                )
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = tokens.accentPrimary,
+                                unfocusedBorderColor = tokens.borderHairline,
+                                focusedTextColor = tokens.textPrimary,
+                                unfocusedTextColor = tokens.textPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("telegram_custom_bot_token_input")
+                        )
+
+                        OutlinedTextField(
+                            value = customChatIdInput,
+                            onValueChange = { customChatIdInput = it },
+                            singleLine = true,
+                            label = {
+                                Text(
+                                    text = "Target Chat ID",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tokens.textSecondary
+                                )
+                            },
+                            placeholder = {
+                                Text(
+                                    text = "Numeric Telegram chat ID",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tokens.textTertiary
+                                )
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = tokens.accentPrimary,
+                                unfocusedBorderColor = tokens.borderHairline,
+                                focusedTextColor = tokens.textPrimary,
+                                unfocusedTextColor = tokens.textPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("telegram_custom_chat_id_input")
+                        )
+
+                        Surface(
+                            color = tokens.backgroundPrimary,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(0.75.dp, tokens.borderHairline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onSaveTelegramConfig(
+                                        relayUrlInput,
+                                        botUsernameInput,
+                                        useOwnBotChecked,
+                                        customBotTokenInput.takeIf { it.isNotBlank() },
+                                        customChatIdInput
+                                    )
+                                    customBotTokenInput = ""
+                                }
+                                .testTag("save_telegram_config_button")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Save Telegram Settings",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Circle to Search (Internal Audio) Engine Status
             SectionHeader("RECOGNITION ENGINE")
             Surface(
                 color = tokens.cardSurface,

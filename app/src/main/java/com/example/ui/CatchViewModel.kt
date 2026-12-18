@@ -16,11 +16,18 @@ import com.example.domain.interception.InterceptionSessionState
 import com.example.domain.interception.InterceptionStateMachine
 import com.example.domain.interception.ParsedNodeSnapshot
 import com.example.domain.interception.TreeSnapshotRecord
+import com.example.music.AcquisitionStage
+import com.example.security.EncryptedSecretStore
 import com.example.service.CircleToSearchInternalAudioEngine
+import com.example.telegram.PairingOutcome
+import com.example.telegram.TelegramPairingManager
+import com.example.telegram.TelegramWorkScheduler
 import com.example.util.SystemHealthStatus
 import com.example.util.SystemPermissionHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -46,7 +53,14 @@ data class CatchSongUiState(
     val lastDeletedSong: CapturedSongEntity? = null,
     val exportedPayloadPreview: String? = null,
     val exportedFormatLabel: String? = null,
-    val statusBannerMessage: String? = null
+    val statusBannerMessage: String? = null,
+    val telegramPaired: Boolean = false,
+    val telegramRelayUrl: String = "",
+    val telegramBotUsername: String = "",
+    val telegramUseOwnBot: Boolean = false,
+    val telegramCustomChatId: String = "",
+    val pairingUiState: PairingOutcome? = null,
+    val activeAcquisitionStages: Map<Long, AcquisitionStage> = emptyMap()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -55,7 +69,10 @@ class CatchViewModel(
     private val songRepository: SongRepository,
     private val preferencesRepository: UserPreferencesRepository,
     private val stateMachine: InterceptionStateMachine = InterceptionStateMachine.sharedInstance,
-    private val ctsEngine: CircleToSearchInternalAudioEngine = CircleToSearchInternalAudioEngine.sharedInstance
+    private val ctsEngine: CircleToSearchInternalAudioEngine = CircleToSearchInternalAudioEngine.sharedInstance,
+    private val secretStore: EncryptedSecretStore? = (appContext.applicationContext as? CatchApplication)?.encryptedSecretStore,
+    private val pairingManager: TelegramPairingManager? = (appContext.applicationContext as? CatchApplication)?.telegramPairingManager,
+    private val workScheduler: TelegramWorkScheduler? = (appContext.applicationContext as? CatchApplication)?.telegramWorkScheduler
 ) : ViewModel() {
 
     private val searchQueryFlow = MutableStateFlow("")
@@ -66,6 +83,9 @@ class CatchViewModel(
     private val lastDeletedSongFlow = MutableStateFlow<CapturedSongEntity?>(null)
     private val exportedPreviewFlow = MutableStateFlow<Pair<String, String>?>(null)
     private val bannerMessageFlow = MutableStateFlow<String?>(null)
+    private val pairingUiStateFlow = MutableStateFlow<PairingOutcome?>(null)
+    private val activeAcquisitionStagesFlow = MutableStateFlow<Map<Long, AcquisitionStage>>(emptyMap())
+    private var activePairingJob: Job? = null
 
     private val filteredSongsFlow = combine(
         searchQueryFlow,
@@ -117,14 +137,16 @@ class CatchViewModel(
             stateMachine.treeSnapshots,
             lastDeletedSongFlow,
             exportedPreviewFlow,
-            bannerMessageFlow
-        ) { snapshots, deleted, exported, msg ->
-            Quadruple(snapshots, deleted, exported, msg)
+            bannerMessageFlow,
+            combine(pairingUiStateFlow, activeAcquisitionStagesFlow) { p, stages -> p to stages }
+        ) { snapshots, deleted, exported, msg, telegramMeta ->
+            Quintuple(snapshots, deleted, exported, msg, telegramMeta)
         }
     ) { (part1, part2), part3 ->
         val (songs, totalCount, prefs, health, session) = part1
         val (query, searchVisible, favOnly, manualExpand, logs) = part2
-        val (snapshots, deleted, exported, msg) = part3
+        val (snapshots, deleted, exported, msg, telegramMeta) = part3
+        val (pairingOutcome, stages) = telegramMeta
 
         val shouldExpandSetup = manualExpand ?: !health.isCoreReady
 
@@ -143,7 +165,14 @@ class CatchViewModel(
             lastDeletedSong = deleted,
             exportedPayloadPreview = exported?.second,
             exportedFormatLabel = exported?.first,
-            statusBannerMessage = msg
+            statusBannerMessage = msg,
+            telegramPaired = prefs.telegramPaired,
+            telegramRelayUrl = prefs.telegramRelayBaseUrl,
+            telegramBotUsername = prefs.telegramBotUsername,
+            telegramUseOwnBot = prefs.telegramUseOwnBot,
+            telegramCustomChatId = prefs.telegramCustomChatId,
+            pairingUiState = pairingOutcome,
+            activeAcquisitionStages = stages
         )
     }.stateIn(
         scope = viewModelScope,
@@ -378,6 +407,96 @@ class CatchViewModel(
 
     fun clearDiagnosticLogs() {
         stateMachine.clearDiagnosticLogs()
+    }
+
+    fun requestTelegramDelivery(song: CapturedSongEntity) {
+        viewModelScope.launch {
+            songRepository.updateTelegramDeliveryState(
+                id = song.id,
+                state = CapturedSongEntity.TELEGRAM_STATE_QUEUED,
+                deliveredAtEpochMillis = null,
+                errorReason = null
+            )
+            activeAcquisitionStagesFlow.update { current ->
+                current + (song.id to AcquisitionStage.CheckingCache)
+            }
+            val scheduler = workScheduler ?: TelegramWorkScheduler(appContext)
+            scheduler.enqueueDelivery(song.id)
+        }
+    }
+
+    fun saveTelegramRelayConfig(
+        relayUrl: String,
+        botUsername: String,
+        useOwnBot: Boolean = false,
+        customBotToken: String? = null,
+        customChatId: String = ""
+    ) {
+        viewModelScope.launch {
+            try {
+                preferencesRepository.setTelegramRelayBaseUrl(relayUrl)
+                preferencesRepository.setTelegramBotUsername(botUsername)
+                preferencesRepository.setTelegramUseOwnBot(useOwnBot)
+                preferencesRepository.setTelegramCustomChatId(customChatId)
+                if (!customBotToken.isNullOrBlank()) {
+                    secretStore?.saveCustomBotToken(customBotToken)
+                }
+                bannerMessageFlow.value = "Telegram configuration saved"
+            } catch (e: IllegalArgumentException) {
+                bannerMessageFlow.value = e.message ?: "Invalid Telegram relay settings"
+            }
+        }
+    }
+
+    fun startTelegramPairing(onDeepLinkReady: (String) -> Unit) {
+        val manager = pairingManager ?: run {
+            pairingUiStateFlow.value = PairingOutcome.Failed(
+                errorCode = "UNAVAILABLE",
+                message = "Telegram pairing manager is unavailable"
+            )
+            return
+        }
+        val relayUrl = uiState.value.telegramRelayUrl
+        val botUsername = uiState.value.telegramBotUsername
+        if (relayUrl.isBlank() || botUsername.isBlank()) {
+            pairingUiStateFlow.value = PairingOutcome.Failed(
+                errorCode = "CONFIG_REQUIRED",
+                message = "Enter relay HTTPS URL and bot username first"
+            )
+            return
+        }
+
+        activePairingJob?.cancel()
+        activePairingJob = viewModelScope.launch {
+            pairingUiStateFlow.value = PairingOutcome.Pending
+            try {
+                val session = manager.startPairing(relayUrl, botUsername)
+                onDeepLinkReady(session.deepLinkUrl)
+                val outcome = manager.pollForToken(relayUrl, session)
+                pairingUiStateFlow.value = outcome
+                if (outcome is PairingOutcome.Paired) {
+                    bannerMessageFlow.value = "Telegram bot connected"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                pairingUiStateFlow.value = PairingOutcome.Failed(
+                    errorCode = "PAIRING_ERROR",
+                    message = e.message ?: "Failed to pair with Telegram bot"
+                )
+            }
+        }
+    }
+
+    fun disconnectTelegram() {
+        activePairingJob?.cancel()
+        activePairingJob = null
+        viewModelScope.launch {
+            secretStore?.clearDeviceToken()
+            preferencesRepository.setTelegramPaired(false)
+            pairingUiStateFlow.value = null
+            bannerMessageFlow.value = "Disconnected from Telegram bot"
+        }
     }
 
     private data class Quintuple<A, B, C, D, E>(

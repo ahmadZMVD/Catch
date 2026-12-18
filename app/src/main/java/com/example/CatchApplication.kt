@@ -9,12 +9,17 @@ import com.example.data.repository.SongRepository
 import com.example.domain.interception.ExtractedSongCandidate
 import com.example.domain.interception.InterceptionStateMachine
 import com.example.notification.SongNotificationDispatcher
+import com.example.security.EncryptedSecretStore
 import com.example.service.GoogleMusicAccessibilityService
+import com.example.telegram.TelegramPairingManager
+import com.example.telegram.TelegramRelayClient
+import com.example.telegram.TelegramWorkScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
 /**
  * Application singleton coordinating the Room Database, DataStore Preferences,
@@ -34,6 +39,30 @@ class CatchApplication : Application() {
 
     val preferencesRepository: UserPreferencesRepository by lazy {
         UserPreferencesRepository(applicationContext.catchSongDataStore)
+    }
+
+    val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder().build()
+    }
+
+    val encryptedSecretStore: EncryptedSecretStore by lazy {
+        EncryptedSecretStore(applicationContext.catchSongDataStore)
+    }
+
+    val telegramRelayClient: TelegramRelayClient by lazy {
+        TelegramRelayClient(okHttpClient)
+    }
+
+    val telegramPairingManager: TelegramPairingManager by lazy {
+        TelegramPairingManager(
+            okHttpClient = okHttpClient,
+            secretStore = encryptedSecretStore,
+            preferencesRepository = preferencesRepository
+        )
+    }
+
+    val telegramWorkScheduler: TelegramWorkScheduler by lazy {
+        TelegramWorkScheduler(applicationContext)
     }
 
     @Volatile
