@@ -114,6 +114,8 @@ class CatchViewModel(
     private val saveEpoch = MutableStateFlow(0L)
     private var activePairingJob: Job? = null
     private val deliveryObserverJobs = mutableMapOf<AcquisitionKey, Job>()
+    private val workIds = mutableMapOf<AcquisitionKey, UUID>()
+    private val pendingCancellation = mutableSetOf<AcquisitionKey>()
 
     private val filteredSongsFlow = combine(
         searchQueryFlow,
@@ -466,8 +468,15 @@ class CatchViewModel(
         observe(AcquisitionKey(song.id, AcquisitionDestination.LOCAL_DEVICE))
 
     fun cancelAcquisition(key: AcquisitionKey) {
-        if (key.destination == AcquisitionDestination.LOCAL_DEVICE) localScheduler.cancel(key.songId)
-        else telegram.cancelDelivery(key.songId)
+        // The row is busy before enqueueUniqueWork resolves KEEP to an actual ID.
+        val id = workIds[key]
+        if (id != null) WorkManager.getInstance(appContext).cancelWorkById(id)
+        else if (key in deliveryObserverJobs) pendingCancellation.add(key)
+    }
+
+    private suspend fun resetCancelledTelegram(id: Long) {
+        songRepository.updateTelegramDeliveryState(id, CapturedSongEntity.TELEGRAM_STATE_IDLE, null, null)
+        bannerMessageFlow.value = "Telegram delivery cancelled"
     }
 
     private fun observe(key: AcquisitionKey, restored: UUID? = null) {
@@ -489,12 +498,24 @@ class CatchViewModel(
                 if (!local && restored == null) {
                     songRepository.updateTelegramDeliveryState(id, CapturedSongEntity.TELEGRAM_STATE_QUEUED, null, null)
                 }
+                if (pendingCancellation.remove(key)) {
+                    if (!local) resetCancelledTelegram(id)
+                    publish(AcquisitionStage.Idle)
+                    return@launch
+                }
                 var owner = restored ?: if (local) localScheduler.enqueue(id) else telegram.enqueueTracked(id)
+                owner?.let { workId ->
+                    workIds[key] = workId
+                    if (pendingCancellation.remove(key)) WorkManager.getInstance(appContext).cancelWorkById(workId)
+                }
                 val flow = if (local) localScheduler.observe(id) else telegram.observeDeliveryWork(id)
                 flow.first { infos ->
                     val info = selectWork(infos, owner) ?: return@first false
                     if (deliveryObserverJobs[key] !== observer) return@first true
                     owner = info.id
+                    workIds[key] = info.id
+                    if (pendingCancellation.remove(key)) WorkManager.getInstance(appContext).cancelWorkById(info.id)
+                    if (info.state == androidx.work.WorkInfo.State.CANCELLED && !local) resetCancelledTelegram(id)
                     publish(info.deliveryStage(), info.runAttemptCount + 1)
                     info.state.isFinished
                 }
@@ -504,7 +525,11 @@ class CatchViewModel(
             } catch (_: Exception) {
                 if (deliveryObserverJobs[key] === observer) publish(AcquisitionStage.Failed("Work unavailable", true))
             } finally {
-                if (deliveryObserverJobs[key] === observer) deliveryObserverJobs.remove(key)
+                if (deliveryObserverJobs[key] === observer) {
+                    workIds.remove(key)
+                    pendingCancellation.remove(key)
+                    deliveryObserverJobs.remove(key)
+                }
             }
         }
         deliveryObserverJobs[key] = job

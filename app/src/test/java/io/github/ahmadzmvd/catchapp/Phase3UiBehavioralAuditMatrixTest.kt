@@ -159,6 +159,25 @@ class Phase3UiBehavioralAuditMatrixTest {
     private fun live(name: String) = WorkManager.getInstance(app).getWorkInfosForUniqueWork(name)
         .get().filterNot { it.state.isFinished }
 
+    @Test fun cancelWhileTelegramEnqueueIsSuspended() {
+        workSetup()
+        runBlocking { repo.insertSongDirect(song) }
+        ui.setContent {
+            val state by vm.uiState.collectAsState()
+            CatchSongBoneTheme { SongHistoryScreen(state, vm) }
+        }
+        waitFor { vm.uiState.value.songs.size == 1 }
+        ui.runOnIdle {
+            vm.requestTelegramDelivery(song)
+            vm.cancelAcquisition(AcquisitionKey(song.id, AcquisitionDestination.TELEGRAM))
+        }
+        waitFor { vm.uiState.value.statusBannerMessage == "Telegram delivery cancelled" }
+        // A cancellation before submit must not send the request to WorkManager at all.
+        check(WorkManager.getInstance(app).getWorkInfosForUniqueWork("deliver_song_1").get().isEmpty())
+        waitFor { vm.uiState.value.songs.single().telegramDeliveryState == "IDLE" }
+        check(live("deliver_song_1").isEmpty())
+    }
+
     @Test fun pickerAndQueue() {
         workSetup()
         val songs = (1L..30L).map { song.copy(id = it, songTitle = "Song $it") }
