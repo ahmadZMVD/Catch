@@ -22,9 +22,9 @@ import kotlinx.coroutines.withTimeout
  * - `awaitShadeCollapsed`: Dismisses the Quick Settings panel via `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE`
  *   (or `ACTION_CLOSE_SYSTEM_DIALOGS` on API 28..30) without starting an Activity, polling
  *   `accessibilityService.windows` until the foreground application holds focus.
- * - `summonContextualSearch`: Invokes `IVoiceInteractionManagerService.showSessionFromSession` (`Omni`),
- *   cascading to a stationary long-press gesture on the navigation handle (`TYPE_NAVIGATION_BAR`) and a
- *   legacy `MUSIC_SEARCH` intent fallback on pre-Circle-to-Search Android 9..12 devices.
+ * - `summonContextualSearch`: Dispatches a stationary long-press gesture on the navigation handle
+ *   (`TYPE_NAVIGATION_BAR`), cascading to a legacy `MUSIC_SEARCH` intent fallback on
+ *   pre-Circle-to-Search Android 9..12 devices.
  * - `clickAudioSearchAction`: Locates the audio search button inside `com.google.android.googlequicksearchbox`
  *   and dispatches a single click action.
  * - `awaitTrackMatch`: Enforces a `3,200ms` minimum audio sampling window ([minAudioSamplingWindowMs])
@@ -38,7 +38,6 @@ class CircleToSearchInternalAudioEngine(
     private val shadeCollapseMaxWaitMs: Long = 1_200L,
     private val shadePollIntervalMs: Long = 50L,
     private val postCollapseSettleBufferMs: Long = 380L,
-    private val omniWaitTimeoutMs: Long = 600L,
     private val overlayAppearTimeoutMs: Long = 1_100L,
     private val overlayPollIntervalMs: Long = 60L,
     private val ctsBarAnimationSettleMs: Long = 350L,
@@ -54,7 +53,6 @@ class CircleToSearchInternalAudioEngine(
 
     interface PlatformBridge {
         fun dismissNotificationShadeViaGlobalAction(): Boolean = true
-        fun triggerCircleToSearchOmni(): Boolean = false
         fun inspectWindowEnvironment(): ScreenWindowEnvironment
         fun dispatchCircleToSearchTrigger(attempt: Int, holdDurationMs: Long = 650L): Boolean
         fun launchLegacyMusicSearchFallback(): Boolean = false
@@ -264,24 +262,6 @@ class CircleToSearchInternalAudioEngine(
     ): Pair<Boolean, Long> {
         var elapsed = 0L
         var overlayOpened = initiallyVisible
-
-        if (!overlayOpened) {
-            val omniInvoked = bridge.triggerCircleToSearchOmni()
-            if (omniInvoked) {
-                stateMachine.markTriggeringCircleToSearch(
-                    sessionId = sessionId,
-                    attemptNumber = 1,
-                    detectedSourcePkg = detectedAppPkg
-                )
-                val waitedOmni = pollForGoogleOverlayToAppear(bridge, sessionId, omniWaitTimeoutMs)
-                if (waitedOmni >= 0L) {
-                    overlayOpened = true
-                    elapsed += waitedOmni
-                } else {
-                    elapsed += omniWaitTimeoutMs
-                }
-            }
-        }
 
         if (!overlayOpened) {
             val holdDurations = longArrayOf(650L, 750L, 820L)

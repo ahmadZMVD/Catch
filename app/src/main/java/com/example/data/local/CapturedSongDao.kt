@@ -29,6 +29,9 @@ interface CapturedSongDao {
     @Query("SELECT * FROM captured_songs ORDER BY capturedAtEpochMillis DESC, id DESC")
     suspend fun getAllSongsSnapshot(): List<CapturedSongEntity>
 
+    @Query("SELECT * FROM captured_songs WHERE id = :id LIMIT 1")
+    suspend fun getSongById(id: Long): CapturedSongEntity?
+
     @Query(
         """
         SELECT * FROM captured_songs
@@ -48,6 +51,25 @@ interface CapturedSongDao {
 
     @Update
     suspend fun updateSong(song: CapturedSongEntity)
+
+    @Query(
+        """
+        UPDATE captured_songs
+        SET fullRawTitle = :fullRawTitle,
+            capturedAtEpochMillis = :capturedAtEpochMillis,
+            captureMode = :captureMode,
+            sourceAppPackage = COALESCE(:sourceAppPackage, sourceAppPackage),
+            captureCount = captureCount + 1
+        WHERE id = :id
+        """
+    )
+    suspend fun mergeDuplicateCapture(
+        id: Long,
+        fullRawTitle: String,
+        capturedAtEpochMillis: Long,
+        captureMode: String,
+        sourceAppPackage: String?
+    )
 
     @Query("UPDATE captured_songs SET isFavorite = :isFavorite WHERE id = :id")
     suspend fun updateFavoriteState(id: Long, isFavorite: Boolean)

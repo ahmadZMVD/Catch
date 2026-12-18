@@ -113,8 +113,6 @@ import com.example.ui.components.SystemSetupWizardCard
 import com.example.ui.theme.LocalBoneTokens
 import com.example.util.AddedTileOutcome
 import com.example.util.PersianDownloadBrowserLauncher
-import com.example.util.RestrictedSettingsSessionUnlocker
-import com.example.util.SessionUnlockOutcome
 import com.example.util.SystemPermissionHelper
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -433,17 +431,6 @@ fun SongHistoryScreen(
                                 onOpenAccessibilitySettings = {
                                     viewModel.markVisitedAccessibilitySettings()
                                     SystemPermissionHelper.openAccessibilitySettings(context)
-                                },
-                                onAutoUnlockViaStoreSession = {
-                                    val outcome = RestrictedSettingsSessionUnlocker.triggerStoreSessionSelfUpgrade(context)
-                                    val msg = when (outcome) {
-                                        SessionUnlockOutcome.SESSION_COMMITTED ->
-                                            "Confirm the update prompt, then enable Catch in Accessibility."
-                                        SessionUnlockOutcome.SOURCE_APK_UNAVAILABLE,
-                                        SessionUnlockOutcome.FAILED ->
-                                            "Store session unavailable on this ROM; follow Steps 2A -> 2B -> 2C below."
-                                    }
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 },
                                 onRequestNotificationPermission = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

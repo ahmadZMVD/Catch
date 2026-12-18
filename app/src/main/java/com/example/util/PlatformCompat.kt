@@ -69,24 +69,6 @@ object PlatformCompat {
     }
 
     /**
-     * Returns the expected parameter count for `IVoiceInteractionManagerService.showSessionFromSession`:
-     * - API 34+: 4 parameters `(IBinder?, Bundle, Int, String?)`
-     * - API 28..33: 3 parameters `(IBinder?, Bundle, Int)`
-     */
-    fun voiceInteractionParameterCount(sdkInt: Int = Build.VERSION.SDK_INT): Int {
-        return if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) 4 else 3
-    }
-
-    /**
-     * Ordered attribution tags passed to `showSessionFromSession` on API 34+ across OEM SystemUI builds.
-     */
-    val voiceInteractionAttributionTags: List<String?> = listOf(
-        "hyperOS_home",
-        "circle_to_search",
-        null
-    )
-
-    /**
      * Resolves physical screen dimensions `(widthPx, heightPx)` across API levels without hardcoded constants.
      */
     fun resolveScreenBounds(
@@ -145,8 +127,8 @@ object PlatformCompat {
 
     /**
      * Fallback intent for Android 9 through 12 devices that do not support Circle to Search.
-     * Invoked only after both `Omni` session invocation and navigation-handle long-press fail
-     * to open a `com.google.android.googlequicksearchbox` overlay window.
+     * Invoked only after navigation-handle long-press fails to open a
+     * `com.google.android.googlequicksearchbox` overlay window.
      */
     fun buildLegacyMusicSearchIntent(): Intent {
         return Intent(ACTION_GOOGLE_MUSIC_SEARCH).apply {

@@ -54,15 +54,20 @@ class SongRepository(private val dao: CapturedSongDao) {
 
         val prior = dao.findLatestByTitleAndArtist(cleanTitle, cleanArtist)
         if (mergeDuplicates && prior != null) {
-            val updated = prior.copy(
+            dao.mergeDuplicateCapture(
+                id = prior.id,
+                fullRawTitle = cleanRaw,
+                capturedAtEpochMillis = capturedAtEpochMillis,
+                captureMode = captureMode,
+                sourceAppPackage = sourceAppPackage
+            )
+            return@withContext dao.getSongById(prior.id) ?: prior.copy(
                 fullRawTitle = cleanRaw,
                 capturedAtEpochMillis = capturedAtEpochMillis,
                 captureMode = captureMode,
                 sourceAppPackage = sourceAppPackage ?: prior.sourceAppPackage,
                 captureCount = prior.captureCount + 1
             )
-            dao.updateSong(updated)
-            return@withContext updated
         }
 
         val carriedDownloaded = prior?.isDownloaded == true
@@ -89,6 +94,10 @@ class SongRepository(private val dao: CapturedSongDao) {
         )
         val generatedId = dao.insertSong(entity)
         entity.copy(id = generatedId)
+    }
+
+    suspend fun getSongById(id: Long): CapturedSongEntity? = withContext(Dispatchers.IO) {
+        dao.getSongById(id)
     }
 
     suspend fun insertSongDirect(song: CapturedSongEntity): Long = withContext(Dispatchers.IO) {

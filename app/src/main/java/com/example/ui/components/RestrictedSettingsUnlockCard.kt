@@ -115,7 +115,7 @@ fun LegacyPrototypeWarningCard(
 
 /**
  * Guided 4-step system setup card with embedded Android 13-16 Restricted Settings
- * unlock flow (`Step 2A -> Step 2B -> Step 2C`) and Store Session self-upgrade trigger.
+ * unlock flow (`Step 2A -> Step 2B -> Step 2C`).
  */
 @Composable
 fun SystemSetupWizardCard(
@@ -123,7 +123,6 @@ fun SystemSetupWizardCard(
     onRequestAddTile: () -> Unit,
     onOpenAppInfoForRestrictedSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
-    onAutoUnlockViaStoreSession: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onRequestBatteryUnrestricted: () -> Unit,
     onDismissSetupCard: () -> Unit
@@ -213,8 +212,7 @@ fun SystemSetupWizardCard(
                 RestrictedSettingsUnlockCard(
                     health = health,
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                    onOpenAppInfoForRestrictedSettings = onOpenAppInfoForRestrictedSettings,
-                    onAutoUnlockViaStoreSession = onAutoUnlockViaStoreSession
+                    onOpenAppInfoForRestrictedSettings = onOpenAppInfoForRestrictedSettings
                 )
             }
 
@@ -257,8 +255,7 @@ fun SystemSetupWizardCard(
 fun RestrictedSettingsUnlockCard(
     health: SystemHealthStatus,
     onOpenAccessibilitySettings: () -> Unit,
-    onOpenAppInfoForRestrictedSettings: () -> Unit,
-    onAutoUnlockViaStoreSession: () -> Unit
+    onOpenAppInfoForRestrictedSettings: () -> Unit
 ) {
     val tokens = LocalBoneTokens.current
     var showRestrictedGuide by remember { mutableStateOf(true) }
@@ -345,29 +342,9 @@ fun RestrictedSettingsUnlockCard(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        color = tokens.cardSurface,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(0.75.dp, tokens.borderHairline),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onAutoUnlockViaStoreSession)
-                            .testTag("store_session_auto_unlock_button")
-                    ) {
-                        Text(
-                            text = "Auto-Unlock via Store Session",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = tokens.textPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                        )
-                    }
-
                     Text(
                         text = if (showOemTips) "Hide OEM Tips" else "Xiaomi / Samsung Tips",
                         style = MaterialTheme.typography.labelSmall.copy(

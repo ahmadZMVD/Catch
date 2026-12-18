@@ -2,12 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- System permissions for confirmation notifications, haptics, and background reliability -->
+    <!-- System permissions for confirmation notifications, haptics, network delivery, and background reliability -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Package visibility for Google Circle to Search, legacy prototype cleanup, and HTTPS search -->
     <queries>
@@ -90,11 +91,6 @@
         <!-- Notification Action BroadcastReceiver -->
         <receiver
             android:name=".notification.NotificationActionReceiver"
-            android:exported="false" />
-
-        <!-- PackageInstaller Store Session Unlock BroadcastReceiver -->
-        <receiver
-            android:name=".util.SessionUnlockReceiver"
             android:exported="false" />
 
     </application>

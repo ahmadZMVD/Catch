@@ -16,9 +16,11 @@
 -keep class com.example.service.** { *; }
 -keep class com.example.notification.** { *; }
 -keep class com.example.util.** { *; }
+-keep class com.example.security.** { *; }
+-keep class com.example.telegram.** { *; }
+-keep class com.example.music.** { *; }
 
 # Keep Kotlin Coroutines & StateFlow internals
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 -dontwarn kotlinx.coroutines.flow.**
--dontwarn sun.misc.Unsafe

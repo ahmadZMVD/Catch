@@ -98,7 +98,6 @@ class InterceptionStateMachineStressTest {
             shadeCollapseMaxWaitMs = 1_200L,
             shadePollIntervalMs = 50L,
             postCollapseSettleBufferMs = 380L,
-            omniWaitTimeoutMs = 600L,
             overlayAppearTimeoutMs = 1_100L,
             overlayPollIntervalMs = 60L,
             ctsBarAnimationSettleMs = 350L,
@@ -115,10 +114,6 @@ class InterceptionStateMachineStressTest {
         engine.platformBridge = object : CircleToSearchInternalAudioEngine.PlatformBridge {
             override fun dismissNotificationShadeViaGlobalAction(): Boolean {
                 dismissShadeGlobalActionCalls += 1
-                return true
-            }
-
-            override fun triggerCircleToSearchOmni(): Boolean {
                 return true
             }
 
@@ -315,7 +310,7 @@ class InterceptionStateMachineStressTest {
 
     /**
      * Watchdog and failure recovery test across 5 failure modes:
-     * - Mode A: Circle to Search never opens (`Omni` + 2 gesture attempts + legacy fallback all fail).
+     * - Mode A: Circle to Search never opens (2 gesture attempts + legacy fallback all fail).
      * - Mode B: Circle to Search opens, but the audio search button is missing.
      * - Mode C: User manually swipes away the Google overlay mid-listening (`windows` loses Google QSB for `>= 450ms`).
      * - Mode D: Google listens for the full `17.5s` without matching a song (`withTimeout(17_500L)`).
@@ -340,7 +335,6 @@ class InterceptionStateMachineStressTest {
                 maxTriggerAttempts = 2
             )
             engine.platformBridge = object : CircleToSearchInternalAudioEngine.PlatformBridge {
-                override fun triggerCircleToSearchOmni(): Boolean = false
                 override fun inspectWindowEnvironment(): ScreenWindowEnvironment = ScreenWindowEnvironment(
                     windows = listOf(
                         WindowLayerSummary(
@@ -388,7 +382,6 @@ class InterceptionStateMachineStressTest {
                 engineScope = backgroundScope
             )
             engine.platformBridge = object : CircleToSearchInternalAudioEngine.PlatformBridge {
-                override fun triggerCircleToSearchOmni(): Boolean = true
                 override fun inspectWindowEnvironment(): ScreenWindowEnvironment = ScreenWindowEnvironment(
                     windows = listOf(
                         WindowLayerSummary(
@@ -438,7 +431,6 @@ class InterceptionStateMachineStressTest {
                 windowDisappearanceThresholdMs = 450L
             )
             engine.platformBridge = object : CircleToSearchInternalAudioEngine.PlatformBridge {
-                override fun triggerCircleToSearchOmni(): Boolean = true
                 override fun inspectWindowEnvironment(): ScreenWindowEnvironment {
                     val elapsed = testScheduler.currentTime - startTime
                     // Overlay visible for first 2,500ms, then user swipes it away
@@ -514,7 +506,6 @@ class InterceptionStateMachineStressTest {
                 hardWatchdogTimeoutMs = 17_500L
             )
             engine.platformBridge = object : CircleToSearchInternalAudioEngine.PlatformBridge {
-                override fun triggerCircleToSearchOmni(): Boolean = true
                 override fun inspectWindowEnvironment(): ScreenWindowEnvironment = ScreenWindowEnvironment(
                     windows = listOf(
                         WindowLayerSummary(
@@ -574,7 +565,6 @@ class InterceptionStateMachineStressTest {
                 hardWatchdogTimeoutMs = 17_500L
             )
             engine.platformBridge = object : CircleToSearchInternalAudioEngine.PlatformBridge {
-                override fun triggerCircleToSearchOmni(): Boolean = true
                 override fun inspectWindowEnvironment(): ScreenWindowEnvironment = ScreenWindowEnvironment(
                     windows = listOf(
                         WindowLayerSummary(
@@ -632,7 +622,7 @@ class InterceptionStateMachineStressTest {
     }
 
     @Test
-    fun `legacy Android 9 through 12 fallback triggers MUSIC_SEARCH intent when Omni and navigation gesture do not open overlay`() = runTest {
+    fun `legacy Android 9 through 12 fallback triggers MUSIC_SEARCH intent when navigation gesture does not open overlay`() = runTest {
         val sm = InterceptionStateMachine(
             externalScope = backgroundScope,
             clock = { testScheduler.currentTime }
@@ -668,7 +658,6 @@ class InterceptionStateMachineStressTest {
         )
 
         engine.platformBridge = object : CircleToSearchInternalAudioEngine.PlatformBridge {
-            override fun triggerCircleToSearchOmni(): Boolean = false
             override fun dispatchCircleToSearchTrigger(attempt: Int, holdDurationMs: Long): Boolean = false
             override fun launchLegacyMusicSearchFallback(): Boolean {
                 legacyFallbackCalled = true

@@ -58,7 +58,6 @@ import com.example.domain.interception.WindowLayerSummary
 import com.example.service.CatchAccessibilityService
 import com.example.service.CircleToSearchInternalAudioEngine
 import com.example.service.GoogleMusicAccessibilityService
-import com.example.service.HiddenApiHelper
 import com.example.service.SongCatchTileService
 import com.example.ui.CatchViewModel
 import com.example.ui.SongHistoryScreen
@@ -77,7 +76,6 @@ import com.example.ui.theme.ObsidianTextDownloadedSecondary
 import com.example.ui.theme.ObsidianUndoActionAccent
 import com.example.util.AddedTileOutcome
 import com.example.util.PlatformCompat
-import com.example.util.RestrictedSettingsSessionUnlocker
 import com.example.util.RestrictedUnlockStep
 import com.example.util.SystemPermissionHelper
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -200,7 +198,6 @@ class PlatformCompatTest {
         CircleToSearchInternalAudioEngine.sharedInstance.platformBridge = null
         SongCatchTileService.activeTileInstance = null
         SongCatchTileService.lastLaunchedActivityIntentForTest = null
-        HiddenApiHelper.testOmniInvoker = null
         Settings.Secure.putString(
             app.contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
@@ -236,7 +233,6 @@ class PlatformCompatTest {
         assertTrue(videoActivity.isVideoPlaying)
 
         var globalActionDismissShadeCount = 0
-        var omniTriggeredCount = 0
         var musicButtonClickedCount = 0
         var overlayDismissedCount = 0
 
@@ -246,7 +242,6 @@ class PlatformCompatTest {
             shadeCollapseMaxWaitMs = 1_200L,
             shadePollIntervalMs = 50L,
             postCollapseSettleBufferMs = 380L,
-            omniWaitTimeoutMs = 600L,
             overlayAppearTimeoutMs = 1_100L,
             overlayPollIntervalMs = 60L,
             ctsBarAnimationSettleMs = 350L,
@@ -259,11 +254,6 @@ class PlatformCompatTest {
         val bridge = object : CircleToSearchInternalAudioEngine.PlatformBridge {
             override fun dismissNotificationShadeViaGlobalAction(): Boolean {
                 globalActionDismissShadeCount += 1
-                return true
-            }
-
-            override fun triggerCircleToSearchOmni(): Boolean {
-                omniTriggeredCount += 1
                 return true
             }
 
@@ -406,7 +396,7 @@ class PlatformCompatTest {
 
     /**
      * Multi-API compatibility verification across Android 9 (API 28) through Android 16 (API 36):
-     * Verifies all SDK-gated branches in `PlatformCompat` and `HiddenApiHelper`.
+     * Verifies all SDK-gated branches in `PlatformCompat`.
      */
     @Test
     @Suppress("DEPRECATION")
@@ -424,14 +414,7 @@ class PlatformCompatTest {
             shadowApp.broadcastIntents.any { it.action == Intent.ACTION_CLOSE_SYSTEM_DIALOGS }
         )
 
-        // 2. VoiceInteraction showSessionFromSession parameter count: 3 args on API 28..33, 4 args on API 34+
-        assertEquals(3, PlatformCompat.voiceInteractionParameterCount(Build.VERSION_CODES.P))
-        assertEquals(3, PlatformCompat.voiceInteractionParameterCount(Build.VERSION_CODES.R))
-        assertEquals(3, PlatformCompat.voiceInteractionParameterCount(Build.VERSION_CODES.TIRAMISU))
-        assertEquals(4, PlatformCompat.voiceInteractionParameterCount(Build.VERSION_CODES.UPSIDE_DOWN_CAKE))
-        assertEquals(4, PlatformCompat.voiceInteractionParameterCount(36))
-
-        // 3. StatusBarManager tile placement request availability: false on API 28..32, true on API 33+
+        // 2. StatusBarManager tile placement request availability: false on API 28..32, true on API 33+
         assertFalse(PlatformCompat.isTilePlacementRequestSupported(Build.VERSION_CODES.P))
         assertFalse(PlatformCompat.isTilePlacementRequestSupported(Build.VERSION_CODES.S_V2))
         assertTrue(PlatformCompat.isTilePlacementRequestSupported(Build.VERSION_CODES.TIRAMISU))
@@ -598,11 +581,11 @@ class PlatformCompatTest {
 
     /**
      * Verifies Android 13-16 Restricted Settings unlock flow (`Step 2A -> 2B -> 2C`),
-     * `PackageInstaller` Store Session self-upgrade unlocker, Legacy Prototype (`com.aistudio.catchsong.kxmpzq`)
+     * absence of Store Session auto-unlock (FM-22), Legacy Prototype (`com.aistudio.catchsong.kxmpzq`)
      * warning card, and hiding of `catch_now_button` while Accessibility is disabled.
      */
     @Test
-    fun `restricted settings unlock wizard, store session unlocker, legacy prototype detector, and floating button visibility work end-to-end`() {
+    fun `restricted settings unlock wizard, legacy prototype detector, and floating button visibility work end-to-end`() {
         // 1. Verify 2A -> 2B -> 2C substep progression logic
         assertEquals(
             RestrictedUnlockStep.STEP_2A_TRIGGER_PROMPT,
@@ -637,18 +620,12 @@ class PlatformCompatTest {
             )
         )
 
-        // 2. Verify Store Session params and self-upgrade execution
-        val params = RestrictedSettingsSessionUnlocker.createStoreSessionParams(app.packageName, sdkInt = 36)
-        assertNotNull(params)
-        val unlockResult = RestrictedSettingsSessionUnlocker.executeStoreSessionSelfUpgrade(app, sdkInt = 36)
-        assertNotNull(unlockResult.outcome)
-
-        // 3. Verify legacy prototype uninstaller intent targets com.aistudio.catchsong.kxmpzq
+        // 2. Verify legacy prototype uninstaller intent targets com.aistudio.catchsong.kxmpzq
         val uninstallIntent = SystemPermissionHelper.buildUninstallLegacyPrototypeIntent()
         assertEquals(Intent.ACTION_DELETE, uninstallIntent.action)
         assertEquals("package:com.aistudio.catchsong.kxmpzq", uninstallIntent.dataString)
 
-        // 4. Render Home Screen while Accessibility is disabled & legacy prototype is detected
+        // 3. Render Home Screen while Accessibility is disabled & legacy prototype is detected
         val setupState = viewModel.uiState.value.copy(
             isSetupCardExpanded = true,
             healthStatus = viewModel.uiState.value.healthStatus.copy(
@@ -684,7 +661,10 @@ class PlatformCompatTest {
         composeTestRule.onNodeWithTag("step_2a_accessibility_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("open_app_info_restricted_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("step_2c_enable_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("store_session_auto_unlock_button").assertIsDisplayed()
+        assertTrue(
+            "store_session_auto_unlock_button must be absent under FM-22 Play Protect lock",
+            composeTestRule.onAllNodesWithTag("store_session_auto_unlock_button").fetchSemanticsNodes().isEmpty()
+        )
     }
 
     /**

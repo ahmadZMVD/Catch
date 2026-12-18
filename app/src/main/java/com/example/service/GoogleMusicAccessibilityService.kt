@@ -33,9 +33,8 @@ typealias CatchAccessibilityService = GoogleMusicAccessibilityService
  *   launching an Activity so the foreground media player retains focus.
  * - Inspects all interactive windows (`accessibilityService.windows`) via
  *   `FLAG_RETRIEVE_INTERACTIVE_WINDOWS` so overlays rendered above third-party apps are detected.
- * - Summons Circle to Search via [HiddenApiHelper.triggerCircleToSearchOmni], cascading to a
- *   stationary `650ms` long-press gesture on the navigation handle and [PlatformCompat.launchLegacyMusicSearchFallback]
- *   on pre-Circle-to-Search devices.
+ * - Summons Circle to Search via a stationary `650ms` long-press gesture on the navigation handle
+ *   and [PlatformCompat.launchLegacyMusicSearchFallback] on pre-Circle-to-Search devices.
  * - Locates and clicks the audio search button inside the Google overlay and dismisses the
  *   overlay via `GLOBAL_ACTION_BACK` once a track is matched.
  */
@@ -150,10 +149,6 @@ class GoogleMusicAccessibilityService :
         } catch (_: Exception) {
             false
         }
-    }
-
-    override fun triggerCircleToSearchOmni(): Boolean {
-        return HiddenApiHelper.triggerCircleToSearchOmni()
     }
 
     override fun launchLegacyMusicSearchFallback(): Boolean {
