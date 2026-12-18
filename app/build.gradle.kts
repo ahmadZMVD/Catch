@@ -1,5 +1,5 @@
 import java.security.MessageDigest
-import java.util.Base64
+import groovy.json.JsonSlurper
 
 plugins {
   alias(libs.plugins.android.application)
@@ -7,16 +7,35 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
 }
 
+// Production signing. The isolated F-Droid checkout patches this block only.
+val productionKey = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+  ?.let { rootProject.file(it) } ?: rootProject.file("my-upload-key.jks")
+val signingReady = productionKey.isFile &&
+  listOf("STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD").all { !System.getenv(it).isNullOrBlank() }
+val verifyReleaseSigningSecrets = tasks.register("verifyReleaseSigningSecrets") {
+  val ready = signingReady
+  doLast {
+    if (!ready) throw GradleException(
+      "Production release signing requires KEYSTORE_PATH/my-upload-key.jks, STORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD. Debug keystore fallback is forbidden."
+    )
+  }
+}
+tasks.configureEach {
+  if (name.contains("Release") && name != "verifyReleaseSigningSecrets" &&
+    listOf("preReleaseBuild", "package", "sign", "validateSigning", "bundle", "assemble", "collect").any { name.startsWith(it) }
+  ) dependsOn(verifyReleaseSigningSecrets)
+}
+
 android {
-  namespace = "com.example"
+  namespace = "io.github.ahmadzmvd.catchapp"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
     applicationId = "io.github.ahmadzmvd.catchapp"
     minSdk = 28
     targetSdk = 36
-    versionCode = 101
-    versionName = "1.0.1"
+    versionCode = 200
+    versionName = "2.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -39,41 +58,15 @@ android {
     }
   }
 
-  val debugKeystoreFile = file("${rootDir}/debug.keystore")
-  val debugKeystoreBase64File = file("${rootDir}/debug.keystore.base64")
-  if (!debugKeystoreFile.exists() && debugKeystoreBase64File.exists()) {
-    val cleanBase64 = debugKeystoreBase64File.readText().replace("\\s".toRegex(), "")
-    debugKeystoreFile.writeBytes(Base64.getDecoder().decode(cleanBase64))
-  }
-
   signingConfigs {
     create("release") {
-      enableV1Signing = true
+      enableV1Signing = false
       enableV2Signing = true
       enableV3Signing = true
-      val customKeystorePath = System.getenv("KEYSTORE_PATH")
-      val customKeystoreFile = if (!customKeystorePath.isNullOrBlank()) {
-        file(customKeystorePath)
-      } else {
-        file("${rootDir}/my-upload-key.jks")
-      }
-      if (customKeystoreFile.exists()) {
-        storeFile = customKeystoreFile
-        storePassword = System.getenv("STORE_PASSWORD")
-        keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
-        keyPassword = System.getenv("KEY_PASSWORD")
-      } else {
-        storeFile = debugKeystoreFile
-        storePassword = "android"
-        keyAlias = "androiddebugkey"
-        keyPassword = "android"
-      }
-    }
-    create("debugConfig") {
-      storeFile = debugKeystoreFile
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+      storeFile = productionKey
+      storePassword = System.getenv("STORE_PASSWORD")
+      keyAlias = System.getenv("KEY_ALIAS")
+      keyPassword = System.getenv("KEY_PASSWORD")
     }
   }
 
@@ -84,9 +77,6 @@ android {
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
-    }
-    debug {
-      signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
 
@@ -113,7 +103,7 @@ android {
 
   dependenciesInfo {
     includeInApk = false
-    includeInBundle = true
+    includeInBundle = false
   }
 }
 
@@ -162,19 +152,34 @@ ksp {
 
 tasks.register("collectReleaseApks") {
   dependsOn("assembleRelease")
+  val output = layout.buildDirectory.dir("outputs/apk/release")
+  val distDir = rootProject.file("dist")
+  val versionTag = "v${android.defaultConfig.versionName}"
   doLast {
-    val releaseDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
-    val distDir = rootProject.file("dist")
+    val releaseDir = output.get().asFile
     distDir.mkdirs()
-    val versionTag = "v${android.defaultConfig.versionName}"
     val abis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86", "universal")
     val checksumLines = mutableListOf<String>()
 
-    for (abi in abis) {
-      val srcApk = releaseDir.listFiles()?.firstOrNull {
-        it.isFile && it.extension == "apk" && it.name.contains(abi)
-      } ?: throw GradleException("Missing release APK for ABI: $abi in ${releaseDir.absolutePath}")
+    val metadata = JsonSlurper().parse(releaseDir.resolve("output-metadata.json")) as Map<*, *>
+    val entries = metadata["elements"] as List<*>
+    val files = entries.associate { item ->
+      val entry = item as Map<*, *>
+      val filters = entry["filters"] as List<*>
+      val abi = if (filters.isEmpty()) "universal" else {
+        val filter = filters.single() as Map<*, *>
+        check(filter["filterType"] == "ABI")
+        filter["value"] as String
+      }
+      abi to releaseDir.resolve(entry["outputFile"] as String).canonicalFile
+    }
+    check(entries.size == abis.size && files.keys == abis.toSet() &&
+      files.values.toSet().size == abis.size && files.values.all {
+        it.parentFile == releaseDir.canonicalFile && it.extension == "apk" && it.isFile
+      }) { "Expected five distinct ABI outputs" }
 
+    for (abi in abis) {
+      val srcApk = files.getValue(abi)
       val targetName = "Catch-${versionTag}-${abi}.apk"
       val targetFile = File(distDir, targetName)
       srcApk.copyTo(targetFile, overwrite = true)

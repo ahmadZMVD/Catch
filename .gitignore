@@ -19,3 +19,15 @@ local.properties
 .env
 debug.keystore
 my-upload-key.jks
+
+/artifacts/
+*.jks
+*.keystore
+*.keystore.*
+*.jks.*
+*.p12
+*.pem
+*.key
+*.idsig
+__pycache__/
+.superpowers/

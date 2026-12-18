@@ -11,16 +11,21 @@
 -keep public class * extends android.content.BroadcastReceiver
 
 # Keep application domain, service, and utility classes intact for deterministic runtime behavior
--keep class com.example.data.** { *; }
--keep class com.example.domain.** { *; }
--keep class com.example.service.** { *; }
--keep class com.example.notification.** { *; }
--keep class com.example.util.** { *; }
--keep class com.example.security.** { *; }
--keep class com.example.telegram.** { *; }
--keep class com.example.music.** { *; }
+-keep class io.github.ahmadzmvd.catchapp.data.** { *; }
+-keep class io.github.ahmadzmvd.catchapp.domain.** { *; }
+-keep class io.github.ahmadzmvd.catchapp.service.** { *; }
+-keep class io.github.ahmadzmvd.catchapp.notification.** { *; }
+-keep class io.github.ahmadzmvd.catchapp.util.** { *; }
+-keep class io.github.ahmadzmvd.catchapp.security.** { *; }
+-keep class io.github.ahmadzmvd.catchapp.telegram.** { *; }
+-keep class io.github.ahmadzmvd.catchapp.music.** { *; }
 
 # Keep Kotlin Coroutines & StateFlow internals
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 -dontwarn kotlinx.coroutines.flow.**
+
+-keep class io.github.ahmadzmvd.catchapp.work.CatchWorkerFactory { *; }
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}

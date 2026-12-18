@@ -30,7 +30,7 @@ Identifying background music playing inside short-form video apps (Instagram Ree
 ## Architecture & Recognition Pipeline
 
 ```text
-app/src/main/java/com/example/
+app/src/main/java/io/github/ahmadzmvd/catchapp/
 |-- CatchApplication.kt                      # Application graph wiring Room, DataStore, and state listeners
 |-- MainActivity.kt                          # Edge-to-edge Compose host activity
 |-- data/
@@ -104,11 +104,11 @@ sequenceDiagram
 
 | APK Variant | Target CPU Architecture | Recommended Devices | Download |
 | :--- | :--- | :--- | :--- |
-| **`Catch-v1.0.1-arm64-v8a.apk`** | 64-bit ARM (`arm64-v8a`) | All modern phones & tablets (2018–present) | [Latest Release](https://github.com/ahmadZMVD/Catch/releases/latest) |
-| **`Catch-v1.0.1-armeabi-v7a.apk`** | 32-bit ARM (`armeabi-v7a`) | Legacy 32-bit ARM devices & Android Go | [Latest Release](https://github.com/ahmadZMVD/Catch/releases/latest) |
-| **`Catch-v1.0.1-x86_64.apk`** | 64-bit x86 (`x86_64`) | ChromeOS, Android Studio Emulators, PC/WSA | [Latest Release](https://github.com/ahmadZMVD/Catch/releases/latest) |
-| **`Catch-v1.0.1-x86.apk`** | 32-bit x86 (`x86`) | Legacy x86 tablets & emulators | [Latest Release](https://github.com/ahmadZMVD/Catch/releases/latest) |
-| **`Catch-v1.0.1-universal.apk`** | All ABIs (`universal`) | Universal installer supporting every architecture | [Latest Release](https://github.com/ahmadZMVD/Catch/releases/latest) |
+| **`Catch-v2.0.0-arm64-v8a.apk`** | 64-bit ARM (`arm64-v8a`) | All modern phones & tablets (2018–present) | [Latest Release](https://github.com/ahmadZMVD/Catch/releases/latest) |
+| **`Catch-v2.0.0-armeabi-v7a.apk`** | 32-bit ARM (`armeabi-v7a`) | Legacy 32-bit ARM devices & Android Go | [Latest Release](https://github.com/ahmadZMVD/Catch/releases/latest) |
+| **`Catch-v2.0.0-x86_64.apk`** | 64-bit x86 (`x86_64`) | ChromeOS, Android Studio Emulators, PC/WSA | [Latest Release](https://github.com/ahmadZMVD/Catch/releases/latest) |
+| **`Catch-v2.0.0-x86.apk`** | 32-bit x86 (`x86`) | Legacy x86 tablets & emulators | [Latest Release](https://github.com/ahmadZMVD/Catch/releases/latest) |
+| **`Catch-v2.0.0-universal.apk`** | All ABIs (`universal`) | Universal installer supporting every architecture | [Latest Release](https://github.com/ahmadZMVD/Catch/releases/latest) |
 
 ---
 
@@ -138,6 +138,15 @@ sequenceDiagram
 # Assemble all ABI-split + universal Release APKs and generate SHA256SUMS.txt
 ./gradlew assembleRelease collectReleaseApks
 ```
+
+Debug builds use standard Android debug signing. Release builds require a production
+keystore at `KEYSTORE_PATH` or `my-upload-key.jks` and the environment variables
+`STORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Compare the certificate with the
+installed release before upgrading. Never commit keys or their exports.
+
+After upgrading, check Settings > Accessibility > Catch. Enable the service again
+and remove and re-add the Quick Settings tile if Android lost the old component.
+The application ID remains `io.github.ahmadzmvd.catchapp` and the Room v2 schema is unchanged.
 
 Compiled APKs are written to `app/build/outputs/apk/release/` and staged in `dist/`.
 
