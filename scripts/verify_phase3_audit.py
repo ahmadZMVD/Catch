@@ -1,14 +1,11 @@
 """Fail-closed local Phase 3 evidence audit. Standard library only."""
 import argparse
 from datetime import datetime, timezone
-import hashlib
 import itertools
 import json
 from pathlib import Path
 import re
-import subprocess
 import xml.etree.ElementTree as ET
-from collections import Counter
 
 from verify_distribution import obtainium
 from verify_phase3 import GATES, signing_failure
@@ -170,6 +167,7 @@ def ascii_files():
 def native():
     data = read(LOGS / "distribution.json")
     require(data["head"] == HEAD, "Native evidence revision")
+    fresh(LOGS / "distribution.json", "distribution")
     command("distribution")
     for name in ("actionlint", "fdroid", "patch", "apply", "obtainium", "tag_policy"):
         result = data["checks"][name]
@@ -252,9 +250,11 @@ def tests():
             require(not any(test.find(k) is not None for k in ("failure","error","skipped")), "Invalid test")
             methods.add((test.attrib["classname"], test.attrib["name"]))
         total += count
-    require(total == len(methods) and total >= 114, "Missing or duplicate tests")
+    expected = sum(len(re.findall(r"(?m)^\s*@Test\b", path.read_text()))
+                   for path in Path("app/src/test").rglob("*.kt"))
+    require(total == len(methods) == expected and total >= 115, "Missing or duplicate tests")
     require(any(m.startswith("TC-P2-37") for _,m in methods), "Atomic pairing test")
-    for name in ("layoutGrid","pickerAndQueue","progressAndFeedback","thousandRows","wizardVariants",
+    for name in ("cancelWhileTelegramEnqueueIsSuspended","layoutGrid","pickerAndQueue","progressAndFeedback","thousandRows","wizardVariants",
                  "lifecycleAndSettings","swipeSearchAndContext","systemMatrix"):
         require(any(m == name and c.startswith(APP + ".Phase3") for c,m in methods), "Missing " + name)
     return total
@@ -302,7 +302,9 @@ def matrix(name):
     command("android")
     doc = read(LOGS / name)
     run = read(LOGS / "verification_commands.json")["runs"]["android"]
-    require(doc["head"] == HEAD and doc["failed"] == 0 and datetime.fromisoformat(doc["timestamp"]) >=
+    stamp = datetime.fromisoformat(doc["timestamp"])
+    require(stamp <= datetime.now(timezone.utc), "Future matrix")
+    require(doc["head"] == HEAD and doc["failed"] == 0 and stamp >=
             datetime.fromisoformat(run["start"]), "Stale or failed matrix")
     return doc
 
@@ -326,7 +328,12 @@ def system():
 def ui():
     data = matrix("matrix_b_ui_audit.json")
     require(set(data["cases"]) == {f"TC-UI-{n:02}" for n in range(1,41)} and data["passed"] == 40, "UI IDs")
-    require(all(d["fix_commit"] and d["status"] == "fixed" for d in data["extracted_ui_bugs_and_fixes"]), "UI defects")
+    ledger = data["extracted_ui_bugs_and_fixes"]
+    require(ledger == read("scripts/phase3_defects.json")["ui"], "UI ledger mismatch")
+    for issue in ledger:
+        require(issue["status"] == "fixed" and all(issue[k] for k in ("severity", "configuration", "root_cause",
+                "baseline_location", "reproduction", "fix_commit")), "Unresolved defect")
+        require(output("git", "merge-base", issue["fix_commit"], HEAD) == issue["fix_commit"], "Fix outside HEAD")
     grid = data["observations"]
     dims = {(r["width"],round(r["scale"],3),r["dark"],r["profile"],r["expanded"]) for r in grid}
     require(len(grid) == 256 and dims == set(itertools.product([320,360,411,800],[1,1.3,1.5,2],

@@ -64,5 +64,16 @@
       "status": "fixed"
     }
   ],
-  "ui": []
+  "ui": [
+    {
+      "severity": "high",
+      "case": "TC-UI-19",
+      "configuration": "API 36, immediate Telegram cancellation before Room update returns",
+      "root_cause": "Cancellation by unique name ran before WorkManager received the request.",
+      "baseline_location": "5c5b37f CatchViewModel.kt cancelAcquisition and observe",
+      "reproduction": "cancelWhileTelegramEnqueueIsSuspended",
+      "status": "fixed",
+      "fix_commit": "2ee34be5671d8ec57d781a95e88986cb3f6f086a"
+    }
+  ]
 }
