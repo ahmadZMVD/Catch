@@ -513,7 +513,7 @@ fun SongHistoryScreen(
                                         }
                                     }
                                     val onRowActionClick = {
-                                        if (uiState.telegramPaired) {
+                                        if (uiState.isTelegramDeliveryConfigured) {
                                             viewModel.requestTelegramDelivery(song)
                                         } else {
                                             launchDownloadAndMark()
@@ -521,7 +521,7 @@ fun SongHistoryScreen(
                                     }
                                     CapturedSongRowCard(
                                         song = song,
-                                        isTelegramPaired = uiState.telegramPaired,
+                                        isTelegramPaired = uiState.isTelegramDeliveryConfigured,
                                         onClickDownloadSearch = launchDownloadAndMark,
                                         onClickActionButton = onRowActionClick,
                                         onLongClickContext = {
@@ -738,6 +738,22 @@ fun SongHistoryScreen(
                     customBotToken = customToken,
                     customChatId = customChatId
                 )
+            },
+            onSaveAndConnectTelegramBot = { relayUrl, botUsername, useOwnBot, customToken, customChatId ->
+                viewModel.saveAndStartTelegramPairing(
+                    relayUrl = relayUrl,
+                    botUsername = botUsername,
+                    useOwnBot = useOwnBot,
+                    customBotToken = customToken,
+                    customChatId = customChatId
+                ) { deepLinkUrl ->
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUrl)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    }
+                }
             },
             onConnectTelegramBot = {
                 viewModel.startTelegramPairing { deepLinkUrl ->

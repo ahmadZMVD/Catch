@@ -1,10 +1,11 @@
 package com.example.music
 
 import com.example.telegram.ResolvedTrackMetadata
+import com.example.util.executeCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -51,13 +52,19 @@ class MetadataResolver(
 
         val hasPersianScript = PERSIAN_SCRIPT_REGEX.containsMatchIn(query)
         if (hasPersianScript || tier1.isEmpty()) {
-            val ytResults = withTimeoutOrNull(perSourceTimeoutMs) {
-                queryYouTubeMusic(query)
-            }.orEmpty()
+            val ytResults = searchYouTubeMusic(query)
             tier1.addAll(ytResults)
         }
 
         tier1
+    }
+
+    suspend fun searchYouTubeMusic(query: String): List<ResolvedTrackMetadata> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return withTimeoutOrNull(perSourceTimeoutMs) {
+            queryYouTubeMusic(trimmed)
+        }.orEmpty()
     }
 
     private fun buildQuery(songTitle: String, artistName: String, rawTitle: String): String {
@@ -70,7 +77,7 @@ class MetadataResolver(
         }
     }
 
-    private fun queryItunes(query: String): List<ResolvedTrackMetadata> {
+    private suspend fun queryItunes(query: String): List<ResolvedTrackMetadata> {
         val url = itunesBaseUrl.trimEnd('/').toHttpUrl().newBuilder()
             .addPathSegment("search")
             .addQueryParameter("term", query)
@@ -126,7 +133,7 @@ class MetadataResolver(
         return out
     }
 
-    private fun queryDeezer(query: String): List<ResolvedTrackMetadata> {
+    private suspend fun queryDeezer(query: String): List<ResolvedTrackMetadata> {
         val url = deezerBaseUrl.trimEnd('/').toHttpUrl().newBuilder()
             .addPathSegment("search")
             .addQueryParameter("q", query)
@@ -194,12 +201,17 @@ class MetadataResolver(
         }
     }
 
-    private fun executeGetBody(request: Request): String? {
+    private suspend fun executeGetBody(request: Request): String? {
         return try {
-            okHttpClient.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                resp.body?.string()?.takeIf { it.isNotBlank() }
+            okHttpClient.executeCancellable(request) { resp ->
+                if (!resp.isSuccessful) {
+                    null
+                } else {
+                    resp.body?.string()?.takeIf { it.isNotBlank() }
+                }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             null
         }

@@ -96,6 +96,13 @@ fun SettingsBottomSheet(
         customBotToken: String?,
         customChatId: String
     ) -> Unit = { _, _, _, _, _ -> },
+    onSaveAndConnectTelegramBot: (
+        relayUrl: String,
+        botUsername: String,
+        useOwnBot: Boolean,
+        customBotToken: String?,
+        customChatId: String
+    ) -> Unit = { _, _, _, _, _ -> },
     onConnectTelegramBot: () -> Unit = {},
     onDisconnectTelegram: () -> Unit = {}
 ) {
@@ -219,15 +226,23 @@ fun SettingsBottomSheet(
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
                             color = tokens.textPrimary
                         )
+                        val isConfigured = uiState.isTelegramDeliveryConfigured
+                        val badgeLabel = when {
+                            uiState.telegramPaired -> "Connected via Relay"
+                            uiState.telegramUseOwnBot &&
+                                uiState.telegramCustomChatId.isNotBlank() &&
+                                uiState.hasCustomBotToken -> "Own Bot Configured"
+                            else -> "Not Connected"
+                        }
                         Surface(
-                            color = if (uiState.telegramPaired) tokens.statusReadyBg else tokens.iconBadgeSurface,
+                            color = if (isConfigured) tokens.statusReadyBg else tokens.iconBadgeSurface,
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.testTag("telegram_connection_badge")
                         ) {
                             Text(
-                                text = if (uiState.telegramPaired) "Connected" else "Not connected",
+                                text = badgeLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (uiState.telegramPaired) tokens.statusReady else tokens.textSecondary,
+                                color = if (isConfigured) tokens.statusReady else tokens.textSecondary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -302,15 +317,15 @@ fun SettingsBottomSheet(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    onSaveTelegramConfig(
+                                    val tokenToSave = customBotTokenInput.takeIf { it.isNotBlank() }
+                                    customBotTokenInput = ""
+                                    onSaveAndConnectTelegramBot(
                                         relayUrlInput,
                                         botUsernameInput,
                                         useOwnBotChecked,
-                                        customBotTokenInput.takeIf { it.isNotBlank() },
+                                        tokenToSave,
                                         customChatIdInput
                                     )
-                                    customBotTokenInput = ""
-                                    onConnectTelegramBot()
                                 }
                                 .testTag("connect_telegram_bot_button")
                         ) {
@@ -334,7 +349,7 @@ fun SettingsBottomSheet(
                             }
                         }
 
-                        if (uiState.telegramPaired) {
+                        if (uiState.isTelegramDeliveryConfigured) {
                             Surface(
                                 color = tokens.backgroundPrimary,
                                 shape = RoundedCornerShape(12.dp),

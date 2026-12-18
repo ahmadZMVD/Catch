@@ -1,5 +1,7 @@
 package com.example.music
 
+import com.example.util.executeCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -123,30 +125,37 @@ class AudioStreamExtractor(
             val tempFile = File(outputDir, "raw_stream_${index}.$ext")
             var keepFile = false
 
+            val effectiveUserAgent = candidate.userAgent.ifBlank {
+                InnerTubeClientProfile.entries
+                    .firstOrNull { it.name == candidate.sourceProfile }
+                    ?.userAgent
+                    ?: InnerTubeClientProfile.WEB_REMIX.userAgent
+            }
+
             try {
                 val request = Request.Builder()
                     .url(candidate.url)
                     .get()
-                    .header("User-Agent", InnerTubeClientProfile.WEB_REMIX.userAgent)
+                    .header("User-Agent", effectiveUserAgent)
                     .build()
 
-                okHttpClient.newCall(request).execute().use { response ->
+                val outcome: StreamDownloadResult.Success? = okHttpClient.executeCancellable(request) { response ->
                     if (!response.isSuccessful) {
                         lastError = "Stream HTTP ${response.code}"
-                        return@use
+                        return@executeCancellable null
                     }
 
                     val body = response.body
                     if (body == null) {
                         lastError = "Empty stream body"
-                        return@use
+                        return@executeCancellable null
                     }
 
                     val headerLen = response.header("Content-Length")?.trim()?.toLongOrNull()
                         ?: body.contentLength()
                     if (headerLen > maxAudioBytes) {
                         sawOversized = true
-                        return@use
+                        return@executeCancellable null
                     }
 
                     var runningBytes = 0L
@@ -182,26 +191,33 @@ class AudioStreamExtractor(
                     }
 
                     if (exceededDuringDownload) {
-                        return@use
+                        return@executeCancellable null
                     }
 
                     if (runningBytes <= 0L) {
                         lastError = "Downloaded stream was empty"
-                        return@use
+                        return@executeCancellable null
                     }
 
                     val resolvedMime = candidate.mimeType.ifBlank {
                         response.header("Content-Type").orEmpty()
                     }
-                    keepFile = true
-                    return@withContext StreamDownloadResult.Success(
+                    StreamDownloadResult.Success(
                         file = tempFile,
                         mimeType = resolvedMime,
                         byteCount = runningBytes,
                         sourceProfile = candidate.sourceProfile
                     )
                 }
+
+                if (outcome != null) {
+                    keepFile = true
+                    return@withContext outcome
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: IOException) {
+                coroutineContext.ensureActive()
                 lastError = e.message ?: "Stream download IO error"
             } finally {
                 if (!keepFile && tempFile.exists()) {

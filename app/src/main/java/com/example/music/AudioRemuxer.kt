@@ -74,6 +74,7 @@ class PlatformMediaMuxerBackend : RemuxBackend {
 
             val buffer = ByteBuffer.allocate(MUXER_BUFFER_BYTES)
             val bufferInfo = MediaCodec.BufferInfo()
+            var wroteSample = false
 
             while (true) {
                 buffer.clear()
@@ -86,8 +87,17 @@ class PlatformMediaMuxerBackend : RemuxBackend {
                 bufferInfo.flags = extractor.sampleFlags
 
                 muxer.writeSampleData(dstTrackIndex, buffer, bufferInfo)
+                wroteSample = true
                 extractor.advance()
             }
+
+            if (!wroteSample) {
+                return false
+            }
+
+            // Flush moov atom cleanly inside try before checking finalized output length
+            muxer.stop()
+            muxerStarted = false
 
             return outputFile.exists() && outputFile.length() > 0L
         } catch (_: Throwable) {
@@ -187,7 +197,14 @@ class AudioRemuxer(
             outputFile.delete()
         }
 
-        val ok = backend.remuxAacToM4a(inputFile, outputFile)
+        val ok = try {
+            backend.remuxAacToM4a(inputFile, outputFile)
+        } catch (_: Throwable) {
+            if (outputFile.exists()) {
+                outputFile.delete()
+            }
+            false
+        }
         if (!ok || !outputFile.exists() || outputFile.length() <= 0L) {
             if (outputFile.exists()) {
                 outputFile.delete()

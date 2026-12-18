@@ -19,12 +19,13 @@ import java.util.concurrent.TimeUnit
  * never enqueue duplicate uploads, with `NetworkType.CONNECTED` and exponential backoff
  * (`10s -> 30s -> 90s`).
  */
-class TelegramWorkScheduler(
+open class TelegramWorkScheduler(
     private val context: Context,
-    private val workManagerProvider: () -> WorkManager = { WorkManager.getInstance(context) }
+    private val workManagerProvider: () -> WorkManager = { WorkManager.getInstance(context) },
+    private val workInfosFlowOverride: ((Long) -> Flow<List<WorkInfo>>)? = null
 ) {
 
-    fun enqueueDelivery(
+    open fun enqueueDelivery(
         songId: Long,
         initialDelaySeconds: Long = 0L
     ): String {
@@ -56,11 +57,12 @@ class TelegramWorkScheduler(
         return workName
     }
 
-    fun observeDeliveryWork(songId: Long): Flow<List<WorkInfo>> {
-        return workManagerProvider().getWorkInfosForUniqueWorkFlow(uniqueWorkName(songId))
+    open fun observeDeliveryWork(songId: Long): Flow<List<WorkInfo>> {
+        return workInfosFlowOverride?.invoke(songId)
+            ?: workManagerProvider().getWorkInfosForUniqueWorkFlow(uniqueWorkName(songId))
     }
 
-    fun cancelDelivery(songId: Long) {
+    open fun cancelDelivery(songId: Long) {
         workManagerProvider().cancelUniqueWork(uniqueWorkName(songId))
     }
 

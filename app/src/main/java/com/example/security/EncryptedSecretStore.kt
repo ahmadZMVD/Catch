@@ -8,8 +8,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
@@ -110,6 +112,18 @@ class EncryptedSecretStore(
     private val dataStore: DataStore<Preferences>,
     private val cipher: SecretCipher = AndroidKeyStoreCipher()
 ) {
+
+    val hasCustomBotTokenFlow: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs -> !prefs[KEY_CUSTOM_BOT_TOKEN].isNullOrBlank() }
+
+    suspend fun hasCustomBotToken(): Boolean = hasCustomBotTokenFlow.first()
 
     suspend fun saveDeviceToken(token: String) {
         saveEncrypted(KEY_DEVICE_TOKEN, token)

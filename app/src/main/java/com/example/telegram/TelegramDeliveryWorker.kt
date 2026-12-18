@@ -68,9 +68,19 @@ class TelegramDeliveryWorker(
             idempotencyKey = idempotencyKey
         )
 
+        var markedUploading = false
         val outcome = try {
             deps.acquisitionEngine.acquireAndDeliver(request) { stage ->
-                handleStageProgress(deps, songId, stage)
+                if (stage is AcquisitionStage.Uploading && !markedUploading) {
+                    markedUploading = true
+                    deps.songRepository.updateTelegramDeliveryState(
+                        id = songId,
+                        state = CapturedSongEntity.TELEGRAM_STATE_UPLOADING,
+                        deliveredAtEpochMillis = null,
+                        errorReason = null
+                    )
+                }
+                handleStageProgress(stage)
             }
         } catch (e: CancellationException) {
             throw e
@@ -162,11 +172,7 @@ class TelegramDeliveryWorker(
         }
     }
 
-    private suspend fun handleStageProgress(
-        deps: DeliveryDependencies,
-        songId: Long,
-        stage: AcquisitionStage
-    ) {
+    private suspend fun handleStageProgress(stage: AcquisitionStage) {
         when (stage) {
             is AcquisitionStage.CheckingCache -> {
                 setProgress(workDataOf(KEY_PROGRESS_STAGE to "CHECKING_CACHE", KEY_PROGRESS_PCT to 15))
@@ -185,12 +191,6 @@ class TelegramDeliveryWorker(
                 setProgress(workDataOf(KEY_PROGRESS_STAGE to "REMUXING", KEY_PROGRESS_PCT to 75))
             }
             is AcquisitionStage.Uploading -> {
-                deps.songRepository.updateTelegramDeliveryState(
-                    id = songId,
-                    state = CapturedSongEntity.TELEGRAM_STATE_UPLOADING,
-                    deliveredAtEpochMillis = null,
-                    errorReason = null
-                )
                 val pct = 80 + ((stage.progressPct ?: 0) * 18 / 100)
                 setProgress(workDataOf(KEY_PROGRESS_STAGE to STAGE_UPLOADING, KEY_PROGRESS_PCT to pct))
             }

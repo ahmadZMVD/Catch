@@ -538,6 +538,7 @@ class AudioPipelineAndRelayTest {
         val pngPayload = buildTestPngBytes(600, 600)
 
         var mode = "STUDIO"
+        var previewUrlRequestCount = 0
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
@@ -561,7 +562,49 @@ class AudioPipelineAndRelayTest {
 
                     path.startsWith("/deezer/search") -> MockResponse().setResponseCode(200).setBody("""{"data":[]}""")
 
-                    path.startsWith("/audio/midnight.m4a") -> MockResponse()
+                    path.startsWith("/ytm/youtubei/v1/search") -> {
+                        val json = JSONObject().put(
+                            "items",
+                            JSONArray().put(
+                                JSONObject()
+                                    .put("videoId", "vid_midnight_full")
+                                    .put("title", "Midnight City")
+                                    .put("artist", "M83")
+                                    .put("durationSec", 244)
+                            )
+                        )
+                        MockResponse().setResponseCode(200).setBody(json.toString())
+                    }
+
+                    path.startsWith("/yt/youtubei/v1/player") -> {
+                        val json = JSONObject()
+                            .put("playabilityStatus", JSONObject().put("status", "OK"))
+                            .put(
+                                "streamingData",
+                                JSONObject().put(
+                                    "adaptiveFormats",
+                                    JSONArray().put(
+                                        JSONObject()
+                                            .put("url", "${server.url("/audio/yt_full_midnight.m4a")}")
+                                            .put("mimeType", "audio/mp4; codecs=\"mp4a.40.2\"")
+                                            .put("itag", 140)
+                                            .put("bitrate", 128_000)
+                                            .put("contentLength", m4aPayload.size.toString())
+                                    )
+                                )
+                            )
+                        MockResponse().setResponseCode(200).setBody(json.toString())
+                    }
+
+                    path.startsWith("/audio/midnight.m4a") -> {
+                        previewUrlRequestCount += 1
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "audio/mp4")
+                            .setBody(Buffer().write(m4aPayload))
+                    }
+
+                    path.startsWith("/audio/yt_full_midnight.m4a") -> MockResponse()
                         .setResponseCode(200)
                         .setHeader("Content-Type", "audio/mp4")
                         .setBody(Buffer().write(m4aPayload))
@@ -651,6 +694,7 @@ class AudioPipelineAndRelayTest {
             onStageChanged = { missStages.add(it) }
         )
         assertTrue("Expected Delivered on cache miss, got $missOutcome", missOutcome is AcquisitionOutcome.Delivered)
+        assertEquals("previewUrl must NEVER be requested (BUG-04)", 0, previewUrlRequestCount)
         assertEquals(m4aPayload.size.toLong(), uploadedAudioSize)
         assertTrue("Thumbnail JPEG should have been produced", uploadedThumbSize in 1 until 200_000)
         assertTrue(missStages.contains(AcquisitionStage.CheckingCache))

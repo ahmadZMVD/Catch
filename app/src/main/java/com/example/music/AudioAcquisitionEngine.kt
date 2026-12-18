@@ -1,6 +1,9 @@
 package com.example.music
 
 import com.example.telegram.ResolvedTrackMetadata
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import java.io.File
 
 data class AcquisitionRequest(
@@ -232,44 +235,32 @@ class AudioAcquisitionEngine(
         jobDir.mkdirs()
 
         try {
-            // Stage 4: Stream download (< 48 MiB pre-download + live byte guard)
-            onStageChanged(AcquisitionStage.Downloading(0))
-            val videoId = if (matchedMeta.source == MetadataResolver.SOURCE_YT_MUSIC) {
-                matchedMeta.candidateId
-            } else {
-                candidates.firstOrNull { it.source == MetadataResolver.SOURCE_YT_MUSIC }?.candidateId
-            }
-
-            val fallbackStreams = buildList {
-                if (!matchedMeta.previewUrl.isNullOrBlank()) {
-                    val mime = if (matchedMeta.previewUrl.contains(".mp3", ignoreCase = true)) {
-                        "audio/mpeg"
-                    } else {
-                        "audio/mp4"
-                    }
-                    add(
-                        AudioStreamCandidate(
-                            url = matchedMeta.previewUrl,
-                            mimeType = mime,
-                            itag = 0,
-                            bitrateBps = 128_000,
-                            contentLengthBytes = null,
-                            sourceProfile = matchedMeta.source
-                        )
-                    )
-                }
-            }
-
+            // Stage 4: Resolve verified full-length YouTube Music videoId via TrackMatcher (>= 0.95)
+            // Never fall back to 30-second iTunes/Deezer previewUrl clips.
             val searchQuery = "${matchedMeta.artist} ${matchedMeta.title}".trim()
-            val downloadResult = streamExtractor.downloadBestStream(
-                videoId = videoId,
-                query = searchQuery,
-                title = matchedMeta.title,
-                artist = matchedMeta.artist,
-                fallbackDirectStreams = fallbackStreams,
-                outputDir = jobDir,
-                onProgress = null
+            val verifiedVideoId = resolveVerifiedYouTubeVideoId(
+                matchedMeta = matchedMeta,
+                existingCandidates = candidates,
+                searchQuery = searchQuery,
+                fullRawTitle = request.fullRawTitle,
+                queryVariants = queryVariants
             )
+
+            // Stream download (< 48 MiB pre-download + live byte guard) with throttled progress
+            onStageChanged(AcquisitionStage.Downloading(0))
+            val downloadResult = runWithThrottledProgress(
+                emitStage = { pct -> onStageChanged(AcquisitionStage.Downloading(pct)) }
+            ) { onProgress ->
+                streamExtractor.downloadBestStream(
+                    videoId = verifiedVideoId,
+                    query = searchQuery,
+                    title = matchedMeta.title,
+                    artist = matchedMeta.artist,
+                    fallbackDirectStreams = emptyList(),
+                    outputDir = jobDir,
+                    onProgress = onProgress
+                )
+            }
 
             val downloaded = when (downloadResult) {
                 is StreamDownloadResult.Success -> downloadResult
@@ -278,6 +269,11 @@ class AudioAcquisitionEngine(
                     return AcquisitionOutcome.Failed(downloadResult.reason, retryable = false)
                 }
                 is StreamDownloadResult.Failed -> {
+                    if (verifiedVideoId.isNullOrBlank()) {
+                        val reason = "No verified full-length YouTube Music match found for \"${matchedMeta.title}\""
+                        onStageChanged(AcquisitionStage.Failed(reason = reason, retryable = false, noMatch = true))
+                        return AcquisitionOutcome.NoMatch(reason)
+                    }
                     onStageChanged(
                         AcquisitionStage.Failed(
                             reason = downloadResult.reason,
@@ -311,19 +307,23 @@ class AudioAcquisitionEngine(
 
             val thumbnailJpeg = thumbnailProcessor.fetchAndProcessThumbnail(matchedMeta.artworkUrl)
 
-            // Stage 6: Streaming upload to delivery sink
+            // Stage 6: Streaming upload to delivery sink with throttled progress
             onStageChanged(AcquisitionStage.Uploading(0))
-            return when (
-                val uploadResult = sink.deliverAudioFile(
+            val uploadResult = runWithThrottledProgress(
+                emitStage = { pct -> onStageChanged(AcquisitionStage.Uploading(pct)) }
+            ) { onProgress ->
+                sink.deliverAudioFile(
                     trackKey = canonicalTrackKey,
                     idempotencyKey = request.idempotencyKey,
                     audioFile = prepared.outputFile,
                     mimeType = prepared.mimeType,
                     metadata = matchedMeta,
                     thumbnailJpeg = thumbnailJpeg,
-                    onProgress = null
+                    onProgress = onProgress
                 )
-            ) {
+            }
+
+            return when (uploadResult) {
                 is SinkResult.Delivered -> {
                     onStageChanged(AcquisitionStage.Completed)
                     AcquisitionOutcome.Delivered(
@@ -371,7 +371,104 @@ class AudioAcquisitionEngine(
         }
     }
 
+    private suspend fun resolveVerifiedYouTubeVideoId(
+        matchedMeta: ResolvedTrackMetadata,
+        existingCandidates: List<ResolvedTrackMetadata>,
+        searchQuery: String,
+        fullRawTitle: String,
+        queryVariants: Set<String>
+    ): String? {
+        if (matchedMeta.source == MetadataResolver.SOURCE_YT_MUSIC &&
+            !matchedMeta.candidateId.isNullOrBlank()
+        ) {
+            return matchedMeta.candidateId
+        }
+
+        val ytPool = existingCandidates
+            .filter { it.source == MetadataResolver.SOURCE_YT_MUSIC && !it.candidateId.isNullOrBlank() }
+            .ifEmpty {
+                metadataResolver.searchYouTubeMusic(searchQuery)
+                    .filter { !it.candidateId.isNullOrBlank() }
+            }
+
+        if (ytPool.isEmpty()) {
+            return null
+        }
+
+        val rawQueryText = if (queryVariants.isNotEmpty() && fullRawTitle.isNotBlank()) {
+            fullRawTitle
+        } else if (matchedMeta.artist.isNotBlank()) {
+            "${matchedMeta.artist} - ${matchedMeta.title}"
+        } else {
+            matchedMeta.title
+        }
+        val ytQueryInput = TrackInput(
+            rawText = rawQueryText,
+            title = matchedMeta.title,
+            artist = matchedMeta.artist.ifBlank { null },
+            durationSec = matchedMeta.durationSec
+        )
+
+        val indexedYt = ytPool.mapIndexed { idx, meta -> "yt_$idx" to meta }
+        val ytCandidateInputs = indexedYt.map { (key, meta) ->
+            TrackInput(
+                rawText = if (meta.artist.isNotBlank()) "${meta.artist} - ${meta.title}" else meta.title,
+                title = meta.title,
+                artist = meta.artist.ifBlank { null },
+                durationSec = meta.durationSec,
+                candidateId = key
+            )
+        }
+
+        val ytDecision = TrackMatcher.selectBestCandidate(
+            query = ytQueryInput,
+            candidates = ytCandidateInputs,
+            threshold = TrackMatcher.TARGET_THRESHOLD
+        )
+        if (!ytDecision.matched || ytDecision.selectedCandidate == null) {
+            return null
+        }
+
+        return indexedYt
+            .firstOrNull { it.first == ytDecision.selectedCandidate.candidateId }
+            ?.second
+            ?.candidateId
+    }
+
+    private suspend fun <T> runWithThrottledProgress(
+        emitStage: suspend (Int) -> Unit,
+        block: suspend (onProgress: (Int) -> Unit) -> T
+    ): T = coroutineScope {
+        val channel = Channel<Int>(Channel.CONFLATED)
+        val collector = launch {
+            var lastEmittedPct = -1
+            var lastEmittedTimeMs = 0L
+            for (rawPct in channel) {
+                val pct = rawPct.coerceIn(0, 100)
+                if (pct < lastEmittedPct) continue
+                val now = System.currentTimeMillis()
+                val shouldEmit = lastEmittedPct < 0 ||
+                    pct == 100 ||
+                    (pct - lastEmittedPct) >= PROGRESS_MIN_DELTA_PCT ||
+                    (now - lastEmittedTimeMs) >= PROGRESS_MIN_INTERVAL_MS
+                if (shouldEmit && pct != lastEmittedPct) {
+                    lastEmittedPct = pct
+                    lastEmittedTimeMs = now
+                    emitStage(pct)
+                }
+            }
+        }
+        try {
+            block { pct -> channel.trySend(pct) }
+        } finally {
+            channel.close()
+            collector.join()
+        }
+    }
+
     companion object {
         const val TEMP_SUBDIR_NAME = "catch_audio_tmp"
+        private const val PROGRESS_MIN_DELTA_PCT = 2
+        private const val PROGRESS_MIN_INTERVAL_MS = 200L
     }
 }

@@ -1,7 +1,7 @@
 package com.example.music
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.example.util.executeCancellable
+import kotlinx.coroutines.CancellationException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -16,32 +16,47 @@ import java.io.IOException
  */
 enum class InnerTubeClientProfile(
     val clientName: String,
+    val clientNameId: Int,
     val clientVersion: String,
     val userAgent: String,
+    val origin: String? = null,
+    val referer: String? = null,
     val isSabr: Boolean = false
 ) {
     WEB_REMIX_SABR(
         clientName = "WEB_REMIX",
+        clientNameId = 67,
         clientVersion = "1.20261201.01.00",
         userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        origin = "https://music.youtube.com",
+        referer = "https://music.youtube.com/",
         isSabr = true
     ),
     WEB_REMIX(
         clientName = "WEB_REMIX",
+        clientNameId = 67,
         clientVersion = "1.20261201.01.00",
         userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        origin = "https://music.youtube.com",
+        referer = "https://music.youtube.com/",
         isSabr = false
     ),
     TVHTML5_SIMPLY(
         clientName = "TVHTML5_SIMPLY",
+        clientNameId = 75,
         clientVersion = "1.0",
         userAgent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 TV Safari/537.36",
+        origin = "https://www.youtube.com",
+        referer = "https://www.youtube.com/tv",
         isSabr = false
     ),
     IOS_PRODUCER(
         clientName = "IOS_PRODUCER",
+        clientNameId = 92,
         clientVersion = "19.45.4",
-        userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X)",
+        userAgent = "com.google.ios.youtubeproducer/19.45.4 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X)",
+        origin = null,
+        referer = null,
         isSabr = false
     )
 }
@@ -52,7 +67,8 @@ data class AudioStreamCandidate(
     val itag: Int,
     val bitrateBps: Int,
     val contentLengthBytes: Long? = null,
-    val sourceProfile: String
+    val sourceProfile: String,
+    val userAgent: String = ""
 ) {
     val isAacMp4: Boolean
         get() {
@@ -106,53 +122,65 @@ class InnerTubeClient(
     private val profiles: List<InnerTubeClientProfile> = InnerTubeClientProfile.entries
 ) {
 
-    suspend fun searchTracks(query: String): List<InnerTubeSearchItem> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) return@withContext emptyList()
+    @Volatile
+    var lastProfileDiagnostics: List<String> = emptyList()
+        private set
 
+    suspend fun searchTracks(query: String): List<InnerTubeSearchItem> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        val searchProfile = InnerTubeClientProfile.WEB_REMIX
         val payload = JSONObject().apply {
             put("query", trimmed)
             put("params", "EgWKAQIIAWoMEAMQBBAJEAoQBRAV")
-            put("context", buildContextJson(InnerTubeClientProfile.WEB_REMIX))
+            put("context", buildContextJson(searchProfile))
         }.toString()
 
-        val request = Request.Builder()
-            .url("${musicBaseUrl.trimEnd('/')}/youtubei/v1/search")
-            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-            .header("User-Agent", InnerTubeClientProfile.WEB_REMIX.userAgent)
-            .header("Origin", "https://music.youtube.com")
-            .header("Accept", "application/json")
-            .build()
+        val request = applyProfileHeaders(
+            Request.Builder()
+                .url("${musicBaseUrl.trimEnd('/')}/youtubei/v1/search")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE)),
+            searchProfile
+        ).build()
 
         val body = try {
-            okHttpClient.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                resp.body?.string().orEmpty()
+            okHttpClient.executeCancellable(request) { resp ->
+                if (!resp.isSuccessful) "" else resp.body?.string().orEmpty()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
-            return@withContext emptyList()
+            return emptyList()
         }
 
-        if (body.isBlank()) return@withContext emptyList()
-        return@withContext parseSearchResponse(body)
+        if (body.isBlank()) return emptyList()
+        return parseSearchResponse(body)
     }
 
-    suspend fun resolvePlayerStreams(videoId: String): List<AudioStreamCandidate> = withContext(Dispatchers.IO) {
+    suspend fun resolvePlayerStreams(videoId: String): List<AudioStreamCandidate> {
         val cleanId = videoId.trim()
-        if (cleanId.isEmpty()) return@withContext emptyList()
+        if (cleanId.isEmpty()) {
+            lastProfileDiagnostics = emptyList()
+            return emptyList()
+        }
 
+        val diagnostics = mutableListOf<String>()
         for (profile in profiles) {
-            val streams = fetchStreamsForProfile(cleanId, profile)
+            val streams = fetchStreamsForProfile(cleanId, profile, diagnostics)
             if (streams.isNotEmpty()) {
-                return@withContext streams
+                lastProfileDiagnostics = diagnostics.toList()
+                return streams
             }
         }
-        emptyList()
+        lastProfileDiagnostics = diagnostics.toList()
+        return emptyList()
     }
 
-    private fun fetchStreamsForProfile(
+    private suspend fun fetchStreamsForProfile(
         videoId: String,
-        profile: InnerTubeClientProfile
+        profile: InnerTubeClientProfile,
+        diagnostics: MutableList<String>
     ): List<AudioStreamCandidate> {
         val payload = JSONObject().apply {
             put("videoId", videoId)
@@ -161,24 +189,71 @@ class InnerTubeClient(
             put("context", buildContextJson(profile))
         }.toString()
 
-        val request = Request.Builder()
-            .url("${youtubeBaseUrl.trimEnd('/')}/youtubei/v1/player")
-            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-            .header("User-Agent", profile.userAgent)
-            .header("Accept", "application/json")
-            .build()
+        val request = applyProfileHeaders(
+            Request.Builder()
+                .url("${youtubeBaseUrl.trimEnd('/')}/youtubei/v1/player")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE)),
+            profile
+        ).build()
 
         val body = try {
-            okHttpClient.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) return emptyList()
-                resp.body?.string().orEmpty()
+            okHttpClient.executeCancellable(request) { resp ->
+                if (!resp.isSuccessful) {
+                    diagnostics.add("${profile.name}: HTTP ${resp.code}")
+                    ""
+                } else {
+                    resp.body?.string().orEmpty()
+                }
             }
-        } catch (_: IOException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            diagnostics.add("${profile.name}: IO ${e.message ?: "error"}")
             return emptyList()
         }
 
         if (body.isBlank()) return emptyList()
-        return parsePlayerStreams(body, profile.name)
+
+        val root = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            diagnostics.add("${profile.name}: invalid JSON")
+            return emptyList()
+        }
+
+        val playability = root.optJSONObject("playabilityStatus")
+        if (playability != null) {
+            val status = playability.optString("status", "").trim()
+            if (status.isNotEmpty() && !status.equals("OK", ignoreCase = true)) {
+                val reason = playability.optString("reason", "").trim()
+                val detail = if (reason.isNotEmpty()) " ($reason)" else ""
+                diagnostics.add("${profile.name}: playabilityStatus=$status$detail")
+                return emptyList()
+            }
+        }
+
+        val streams = parsePlayerStreams(root, profile.name, profile.userAgent)
+        if (streams.isEmpty()) {
+            diagnostics.add("${profile.name}: no playable audio formats")
+        }
+        return streams
+    }
+
+    private fun applyProfileHeaders(
+        builder: Request.Builder,
+        profile: InnerTubeClientProfile
+    ): Request.Builder {
+        builder.header("User-Agent", profile.userAgent)
+        builder.header("X-YouTube-Client-Name", profile.clientNameId.toString())
+        builder.header("X-YouTube-Client-Version", profile.clientVersion)
+        builder.header("Accept", "application/json")
+        if (!profile.origin.isNullOrBlank()) {
+            builder.header("Origin", profile.origin)
+        }
+        if (!profile.referer.isNullOrBlank()) {
+            builder.header("Referer", profile.referer)
+        }
+        return builder
     }
 
     private fun buildContextJson(profile: InnerTubeClientProfile): JSONObject {
@@ -335,12 +410,24 @@ class InnerTubeClient(
         }
     }
 
-    internal fun parsePlayerStreams(jsonBody: String, profileName: String): List<AudioStreamCandidate> {
+    internal fun parsePlayerStreams(
+        jsonBody: String,
+        profileName: String,
+        profileUserAgent: String = ""
+    ): List<AudioStreamCandidate> {
         val root = try {
             JSONObject(jsonBody)
         } catch (_: Exception) {
             return emptyList()
         }
+        return parsePlayerStreams(root, profileName, profileUserAgent)
+    }
+
+    private fun parsePlayerStreams(
+        root: JSONObject,
+        profileName: String,
+        profileUserAgent: String
+    ): List<AudioStreamCandidate> {
         val streamingData = root.optJSONObject("streamingData") ?: return emptyList()
         val out = mutableListOf<AudioStreamCandidate>()
 
@@ -368,7 +455,8 @@ class InnerTubeClient(
                         itag = itag,
                         bitrateBps = bitrate,
                         contentLengthBytes = contentLength,
-                        sourceProfile = profileName
+                        sourceProfile = profileName,
+                        userAgent = profileUserAgent
                     )
                 )
             }
