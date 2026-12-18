@@ -1,0 +1,74 @@
+name: Bug report
+description: Report a reproducible problem with Catch.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, use [private reporting](https://github.com/ahmadZMVD/Catch/security/policy).
+        Remove pairing tokens, bot tokens, secrets, chat IDs, private URLs and screen content from all evidence.
+  - type: input
+    id: version
+    attributes:
+      label: Catch version and installation source
+      description: Include the version code if known, for example 2.0.0 (200) from GitHub.
+    validations:
+      required: true
+  - type: dropdown
+    id: abi
+    attributes:
+      label: APK ABI
+      options:
+        - arm64-v8a
+        - armeabi-v7a
+        - x86_64
+        - x86
+        - universal
+        - Unknown
+    validations:
+      required: true
+  - type: dropdown
+    id: android
+    attributes:
+      label: Android version
+      options:
+        - "16"
+        - "15"
+        - "14"
+        - "13"
+        - "9–12"
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: oem
+    attributes:
+      label: Device OEM or ROM
+      options:
+        - Samsung One UI
+        - Xiaomi HyperOS
+        - Motorola Hello UX
+        - Pixel
+        - Vivo
+        - OPPO/OnePlus
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device model and ROM build
+      description: Omit serial numbers and account information.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include setup, permissions and the last action before the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior
+      description: Include the frequency and any redacted error text.
+    validations:
+      required: true

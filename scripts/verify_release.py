@@ -68,6 +68,9 @@ def verify_manifest(xml, tag, code):
     app = root.find("application")
     require(app is not None and app.get(ANDROID + "debuggable", "false") == "false"
             and app.get(ANDROID + "testOnly", "false") == "false", "Debug or test manifest")
+    require(not any(node.get(ANDROID + "name") in {
+        "androidx.work.impl.foreground.SystemForegroundService", "androidx.work.WorkManagerInitializer"
+    } for node in app.iter()), "Unexpected WorkManager component")
     for component, permission in [("GoogleMusicAccessibilityService", "BIND_ACCESSIBILITY_SERVICE"),
                                   ("SongCatchTileService", "BIND_QUICK_SETTINGS_TILE")]:
         service, = [s for s in app.findall("service") if s.get(ANDROID + "name") == APP + ".service." + component]
@@ -137,6 +140,14 @@ def digest(file):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def obtainium_filter():
+    export = Path("obtainium/obtainium_catch_config.json")
+    require(export.read_bytes() == Path("docs", export.name).read_bytes(), "Obtainium export mismatch")
+    app, = json.loads(export.read_text(encoding="utf-8"))["apps"]
+    require(app["id"] == APP, "Wrong Obtainium package")
+    return re.compile(json.loads(app["additionalSettings"])["apkFilterRegEx"])
+
+
 def verify_outputs(tag, code):
     src = Path("app/build/outputs/apk/release")
     data = json.loads((src / "output-metadata.json").read_text(encoding="utf-8"))
@@ -144,6 +155,7 @@ def verify_outputs(tag, code):
     outputs = {}
     hashes = {}
     dist = Path("dist")
+    pattern = obtainium_filter()
     for entry in data["elements"]:
         filters = entry["filters"]
         abi = filters[0]["value"] if filters else "universal"
@@ -154,6 +166,7 @@ def verify_outputs(tag, code):
         apk = dist / f"Catch-{tag}-{abi}.apk"
         require(source.parent == src and source.suffix == ".apk" and not source.is_symlink()
                 and not apk.is_symlink(), "Unexpected APK path")
+        require(pattern.fullmatch(apk.name) and apk.stat().st_size > 0, "Empty or unrecognized APK")
         hashes[abi] = digest(apk)
         require(hashes[abi] == digest(source), f"{abi} differs from Gradle output")
         outputs[abi] = apk

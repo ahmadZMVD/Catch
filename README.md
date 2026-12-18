@@ -12,7 +12,7 @@
   <img src="docs/assets/preview-dark.svg" width="320" alt="Catch Main Screen Dark Mode" />
 </p>
 
-**Catch** is a zero-pause Android song recognition utility that bridges a Quick Settings Tile directly to Google's system-level **Circle to Search** / **Sound Search** internal audio engine, automatically saves recognized tracks to a local Room database, and enables 1-tap Persian music download queries (`"<Song> <Artist> دانلود"`).
+**Catch** starts a Google music search from a Quick Settings tile, saves recognized tracks to a local Room library and offers Persian-language browser searches, local saving and optional Telegram delivery. Recognition depends on the Google app, device support and your Accessibility settings.
 
 ---
 
@@ -23,7 +23,7 @@ Identifying background music playing inside short-form video apps (Instagram Ree
 2. Microphone-based recognition degrades in noisy environments or when listening over Bluetooth headphones.
 3. Manually invoking Circle to Search, tapping the Music note button, copying the recognized title, and pasting it into a browser takes 5–6 manual interactions per track.
 
-**Catch** reduces this workflow to a single tap on the **Catch** Quick Settings Tile while keeping the underlying video playing uninterrupted.
+Tap the **Catch** Quick Settings tile to start recognition. Media playback behavior varies by device and app.
 
 ---
 
@@ -51,9 +51,9 @@ app/src/main/java/io/github/ahmadzmvd/catchapp/
 |   |-- NotificationActionReceiver.kt        # BroadcastReceiver for 1-tap notification download search
 |   `-- SongNotificationDispatcher.kt        # Heads-up confirmation notification builder
 |-- service/
-|   |-- CircleToSearchInternalAudioEngine.kt # 6-stage non-pausing recognition orchestrator
+|   |-- CircleToSearchInternalAudioEngine.kt # Recognition and fallback orchestration
 |   |-- GoogleMusicAccessibilityService.kt   # Event-gated AccessibilityService bridge
-|   |-- HiddenApiHelper.kt                   # Multi-API VoiceInteraction binder invoker (API 28-36)
+|   |-- OverlayDismissal.kt                 # Dismissal guards for the search overlay
 |   |-- SongCatchTileService.kt              # Quick Settings TileService entry point
 |   `-- TileTriggerTrampolineActivity.kt     # Transparent fallback trampoline when Accessibility is inactive
 |-- ui/
@@ -62,20 +62,20 @@ app/src/main/java/io/github/ahmadzmvd/catchapp/
 |   |-- SongHistoryScreen.kt                 # Warm Bone / Obsidian library UI & 56.dp circular Catch button
 |   |-- components/                          # Restricted Settings 2A->2B->2C wizard, legacy detector, and sheets
 |   `-- theme/                               # Color tokens, typography, and Material 3 theme
-`-- util/
+|-- util/
     |-- PersianDownloadBrowserLauncher.kt    # UTF-8 URL encoder appending Persian download suffix
     |-- PlatformCompat.kt                    # Central SDK-version compatibility dispatcher (API 28-36)
-    |-- RestrictedSettingsSessionUnlocker.kt # PackageInstaller PACKAGE_SOURCE_STORE session unlocker
-    `-- SystemPermissionHelper.kt            # Accessibility, notification, and 2A->2B->2C setup helpers
+    |-- SystemPermissionHelper.kt            # Permission and setup helpers
+`-- work/CatchWorkerFactory.kt              # Upgrade compatibility for queued delivery
 ```
 
-### Six-Stage Non-Pausing Pipeline
+### Recognition sequence
 
 ```mermaid
 sequenceDiagram
     participant User
     participant Tile as SongCatchTileService
-    participant A11y as CatchAccessibilityService
+    participant A11y as GoogleMusicAccessibilityService
     participant CTS as Google Circle to Search Overlay
     participant DB as Room Database & Notification
 
@@ -85,8 +85,8 @@ sequenceDiagram
     A11y->>A11y: Stage 2: Poll getWindows() until Notification Shade is gone + 380ms settle
     A11y->>CTS: Stage 3: Invoke Contextual Search (navigation handle long press)
     A11y->>CTS: Stage 4: Locate & click Music Search button (Resource ID -> Text -> Bounds)
-    CTS-->>A11y: Stage 5: Enforce 3,200ms audio listening grace window + 250ms title debounce
-    A11y->>CTS: Stage 6: Dispatch GLOBAL_ACTION_BACK to dismiss overlay immediately
+    CTS-->>A11y: Stage 5: Wait for a stable song result
+    A11y->>CTS: Stage 6: Check the overlay before dismissing it
     A11y->>DB: Persist track in Room & post "Song Saved to Library" notification
 ```
 
@@ -94,11 +94,7 @@ sequenceDiagram
 
 ## Multi-API & Multi-Architecture Compatibility
 
-| Android Version | API Level | Shade Collapse Mechanism | Contextual Search Invocation |
-| :--- | :--- | :--- | :--- |
-| **Android 14 – 16** | API 34 – 36 | `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE` (`15`) | Nav Handle Long-Press (`950ms`) |
-| **Android 12 – 13** | API 31 – 33 | `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE` (`15`) | Nav Handle Long-Press (`950ms`) |
-| **Android 9 – 11** | API 28 – 30 | `Intent.ACTION_CLOSE_SYSTEM_DIALOGS` | `com.google.android.googlequicksearchbox.MUSIC_SEARCH` |
+Android 12–16 use the Accessibility action to dismiss the notification shade. Android 9–11 use the legacy system-dialog broadcast. Catch attempts a navigation gesture and can fall back to a music search intent if the overlay does not appear.
 
 ### Download APK by Device Architecture
 
@@ -126,24 +122,7 @@ See the [release and recovery runbook](docs/PLAY_PROTECT_AND_RELEASE_RUNBOOK.md)
 
 ## Building from Source
 
-### Prerequisites
-- JDK 21 (Temurin recommended)
-- Android SDK Platforms 36 and 36.1 (`compileSdk 36.1`, `minSdk 28`)
-
-### Build Commands
-
-```bash
-# Run all gates, including runtime dependency resolution before Matrix A
-python scripts/verify_phase3.py
-
-# For a narrower Android run, prepare the A6 input first
-mkdir -p artifacts/phase3_logs
-./gradlew :app:dependencies --configuration releaseRuntimeClasspath > artifacts/phase3_logs/runtime_dependencies.log
-./gradlew :app:testDebugUnitTest
-
-# Assemble all ABI-split + universal Release APKs and generate SHA256SUMS.txt
-./gradlew assembleRelease collectReleaseApks
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the JDK 21, Gradle 9.3.1, Android SDK 36/36.1, Python and Node 22 setup, including the prerequisite for Matrix A. Use `python scripts/verify_phase3.py` on a clean commit for all 14 gates. Use [the owner checklist](docs/GITHUB_SETUP_CHECKLIST.md) before publishing.
 
 Debug builds use standard Android debug signing. Release builds require a production
 keystore at `KEYSTORE_PATH` or `my-upload-key.jks` and the environment variables
@@ -160,8 +139,9 @@ Compiled APKs are written to `app/build/outputs/apk/release/` and staged in `dis
 
 ## Privacy & Security
 
-- **Zero Network Permissions**: Catch does **not** request `android.permission.INTERNET`. It never uploads audio, screen contents, or analytics to any server.
-- **Event-Gated Inspection**: The Accessibility service only inspects `com.google.android.googlequicksearchbox` nodes during an active user-initiated song recognition window (hard-capped at `18s` by a watchdog timer) and remains completely idle at all other times.
+- Catch requests Internet and network state access for metadata, audio and optional delivery. Google handles recognition. Catch has no analytics service.
+- Accessibility can inspect Google app results, tap controls and dismiss the overlay during a capture. Optional diagnostic snapshots can include private text and stay in memory.
+- See the [security policy](SECURITY.md) for data handling, private reporting and signature verification. [Obtainium configuration](obtainium/obtainium_catch_config.json) tracks the five GitHub release variants.
 
 ---
 

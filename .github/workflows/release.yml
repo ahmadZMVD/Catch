@@ -13,45 +13,93 @@ on:
 
 permissions:
   contents: write
-  id-token: write
-  attestations: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2 -Xmx3g
+      VERSION_TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v5
+      - name: Check signing configuration before checkout
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 != '' }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD != '' }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS != '' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD != '' }}
+          CATCH_CERT_SHA256: ${{ vars.CATCH_CERT_SHA256 }}
+        shell: bash
+        run: |
+          missing=0
+          for key in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ "${!key}" != true ]]; then
+              echo "::error::Missing repository secret $key"
+              missing=1
+            fi
+          done
+          if ! [[ "${CATCH_CERT_SHA256//:/}" =~ ^[[:xdigit:]]{64}$ ]]; then
+            echo "::error::Missing or invalid repository variable CATCH_CERT_SHA256"
+            missing=1
+          fi
+          exit "$missing"
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check the existing tag, selected commit and app version
+      - name: Require the selected tag, trigger and app version to match
         env:
           REQUESTED_TAG: ${{ inputs.tag_name }}
+        shell: bash
         run: |
           test "$GITHUB_REF_TYPE" = tag
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            test "$REQUESTED_TAG" = "$GITHUB_REF_NAME"
+            test "$REQUESTED_TAG" = "$VERSION_TAG"
           fi
-          python scripts/verify_release.py --tag "$GITHUB_REF_NAME" --check-tag-only
+          python3 scripts/verify_release.py --tag "$VERSION_TAG" --check-tag-only
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-      - uses: actions/setup-node@v5
+      - name: Install Android SDK and prepare the wrapper
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          export ANDROID_SDK_ROOT="$sdk"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+          (yes || true) | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+          "$manager" --sdk_root="$sdk" "platform-tools" "build-tools;36.0.0" "platforms;android-36" "platforms;android-36.1"
+          test -s "$sdk/platforms/android-36.1/android.jar"
+          chmod +x ./gradlew
+      - uses: gradle/actions/setup-gradle@v5
         with:
-          node-version: '24'
-      - uses: actions/setup-python@v5
+          gradle-version: '9.3.1'
+          cache-disabled: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.22.0'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - name: Install Android SDK packages
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0"
       - name: Install native validators
+        shell: bash
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.9
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           python -m pip install fdroidserver==2.4.6
-      - name: Verify wrapper builds, Android and Worker tests, negative signing and static audit
+      - name: Run all 14 cold gates including Android tests, debug builds, D4 and Worker tests
         run: python scripts/verify_phase3.py
       - name: Save diagnostics on verification failure
         if: failure()
@@ -59,32 +107,33 @@ jobs:
         with:
           name: phase3-diagnostics
           retention-days: 7
-          path: |
-            artifacts/phase3_logs/
-            app/build/test-results/testDebugUnitTest/
+          path: artifacts/phase3_logs/
       - name: Sign and collect five APKs
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        shell: bash
         run: |
-          : "${KEYSTORE_BASE64:?Missing keystore}" "${STORE_PASSWORD:?Missing store password}"
-          : "${KEY_ALIAS:?Missing alias}" "${KEY_PASSWORD:?Missing key password}"
+          set -euo pipefail
           umask 077
           export KEYSTORE_PATH="$RUNNER_TEMP/catch-release.jks"
           trap 'rm -f -- "$KEYSTORE_PATH"' EXIT
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
           unset KEYSTORE_BASE64
-          ./gradlew :app:collectReleaseApks --no-daemon --no-build-cache --no-configuration-cache
+          test -s "$KEYSTORE_PATH"
+          ./gradlew :app:assembleRelease :app:collectReleaseApks --no-daemon --no-build-cache --no-configuration-cache
       - name: Remove temporary signing material
         if: always()
         run: rm -f -- "$RUNNER_TEMP/catch-release.jks"
-      - name: Verify signatures, certificate, manifest, DEX, dependencies, ABIs and checksums
+      - name: Check signatures, fingerprint, manifest, DEX, dependencies, ABIs and Obtainium names
         env:
           CATCH_CERT_SHA256: ${{ vars.CATCH_CERT_SHA256 }}
+        shell: bash
         run: |
-          python scripts/verify_release.py --tag "$GITHUB_REF_NAME"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          python scripts/verify_release.py --tag "$VERSION_TAG"
           (cd dist && sha256sum --strict --check SHA256SUMS.txt)
       - name: Attest verified APKs and checksums
         uses: actions/attest-build-provenance@v2
@@ -92,8 +141,17 @@ jobs:
           subject-path: |
             dist/Catch-*.apk
             dist/SHA256SUMS.txt
-      - name: Publish verified artifacts
+      - name: Publish or refresh the verified release
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Catch $GITHUB_REF_NAME" --generate-notes dist/Catch-*.apk dist/SHA256SUMS.txt
+          set -euo pipefail
+          notes="$RUNNER_TEMP/catch-notes.md"
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$VERSION_TAG" --jq .body > "$notes"
+          printf '\n## Verification\n\nDownload all five APKs and SHA256SUMS.txt to one folder. Run the command below and verify the signer as described in SECURITY.md.\n\n    sha256sum --strict --check SHA256SUMS.txt\n' >> "$notes"
+          if ! gh release view "$VERSION_TAG" >/dev/null; then
+            gh release create "$VERSION_TAG" --verify-tag --draft --title "Catch $VERSION_TAG" --notes-file "$notes"
+          fi
+          gh release upload "$VERSION_TAG" dist/Catch-*.apk dist/SHA256SUMS.txt --clobber
+          gh release edit "$VERSION_TAG" --notes-file "$notes" --draft=false

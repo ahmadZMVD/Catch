@@ -13,13 +13,13 @@ from verify_release import LOGS, digest, output, require
 
 WINDOWS = os.name == "nt"
 GRADLE = ".\\gradlew.bat" if WINDOWS else "./gradlew"
-COLD = ["--rerun-tasks", "--no-build-cache", "--no-daemon"]
+COLD = ["--rerun-tasks", "--no-build-cache"]
 SIGNING_ERROR = ("Production release signing requires KEYSTORE_PATH/my-upload-key.jks, "
                  "STORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD. Debug keystore fallback is forbidden.")
 GATES = {
     "dependencies": [GRADLE, ":app:dependencies", "--configuration", "releaseRuntimeClasspath", "--no-daemon"],
-    "android": [GRADLE, ":app:testDebugUnitTest", *COLD],
-    "assemble": [GRADLE, ":app:assembleDebug", *COLD],
+    "android": [GRADLE, ":app:testDebugUnitTest", "--no-daemon", "--stacktrace", *COLD],
+    "assemble": [GRADLE, ":app:assembleDebug", "--no-daemon", *COLD],
     "negative": [GRADLE, ":app:assembleRelease", "--no-daemon"],
     "install": ["npm", "ci"],
     "types": ["npx", "tsc", "--noEmit"],
@@ -65,10 +65,11 @@ def aggregate_ui(head, start):
 def main():
     LOGS.mkdir(parents=True, exist_ok=True)
     if WINDOWS:
-        os.environ["JAVA_HOME"] = str(Path.home() / ".local/jdk-21")
+        os.environ.setdefault("JAVA_HOME", str(Path.home() / ".local/jdk-21"))
         os.environ["PATH"] = str(Path(os.environ["JAVA_HOME"]) / "bin") + os.pathsep + os.environ["PATH"]
-    for key in ("KEYSTORE_PATH", "STORE_PASSWORD", "KEY_PASSWORD", "KEY_ALIAS"):
-        os.environ.pop(key, None)
+    for key in list(os.environ):
+        if key in {"KEYSTORE_BASE64", "KEYSTORE_PATH", "STORE_PASSWORD", "KEY_PASSWORD", "KEY_ALIAS"} or key.startswith("CATCH_RELEASE_"):
+            del os.environ[key]
     os.environ.update(NO_COLOR="1", PYTHONUTF8="1")
     head = output("git", "rev-parse", "HEAD")
     require(not output("git", "status", "--porcelain"), "Run on a clean revision")

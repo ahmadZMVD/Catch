@@ -1,0 +1,25 @@
+name: Feature request
+description: Propose an improvement to Catch.
+body:
+  - type: markdown
+    attributes:
+      value: Keep device identifiers, pairing links and secrets private.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task and where it gets difficult.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like?
+      description: Describe the result and how we could test it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds and tradeoffs
+      description: Mention alternatives, Android versions and any permission or privacy implications.

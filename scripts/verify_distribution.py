@@ -31,11 +31,40 @@ def obtainium():
     options = json.loads(app["additionalSettings"])
     require(options["autoApkFilterByArch"] is True and all(options[k] is False for k in
             ("includePrereleases", "includeDrafts", "trackOnly", "invertAPKFilter")), "Unsafe filters")
-    check = re.compile(options["apkFilterRegEx"]).search
+    check = release.obtainium_filter().search
     for abi in ABIS:
         require(check(f"Catch-v2.0.0-{abi}.apk"), abi)
     for other in ("Catch-v2.0.0-x86.apk.zip", "Catch-v2.0.0-debug.apk", "other-v2.0.0-x86.apk", "SHA256SUMS.txt"):
         require(not check(other), other)
+
+
+def schema():
+    room, = Path("app/schemas").rglob("2.json")
+    require(room.as_posix() == f"app/schemas/{APP}.data.local.AppDatabase/2.json" and digest(room) ==
+            "0e75b2bdbe8191f3af72b0c440421f9f11e6316321ad7174e376c005dd2c7f82", "Room v2")
+    wires = (Path("app/src/test/resources/wire_contracts.json"), Path("relay-worker/test/fixtures/wire_contracts.json"))
+    require(wires[0].read_bytes() == wires[1].read_bytes(), "Android/Worker wire mismatch")
+    for path in wires:
+        require(digest(path) == "c88dc032f7a2b605c04ff5b629b241788ad200c8998195387323d58241c30b0c", path)
+    return digest(room)
+
+
+def tracked_files():
+    tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8").rstrip("\0").split("\0")
+    for path in tracked:
+        require(not re.search(r"(?i)(^|/)(?:debug\.keystore[^/]*|[^/]*\.(?:jks|keystore|p12)(?:\..*)?"
+                              r"|local\.properties|\.env[^/]*|\.dev\.vars[^/]*|(?:artifacts|node_modules|dist|build)/.*)$",
+                              path), "Unsafe tracked file " + path)
+    return tracked
+
+
+def contracts():
+    print("Room SHA-256", schema())
+    print("Wire SHA-256", digest(Path("app/src/test/resources/wire_contracts.json")))
+    tracked_files()
+    obtainium()
+    subprocess.run(["git", "apply", "--check", str(META / APP / "unsigned.patch")], check=True)
+    print("Tracked files, Obtainium and isolated F-Droid recipe passed")
 
 
 def tag_policy():
@@ -80,6 +109,11 @@ def main():
         root = Path(directory)
         shutil.copytree(META, root / "metadata")
         (root / "config").mkdir()
+        # fdroidserver 2.4.6 searches for the extensionless SDK tool even on Windows.
+        if os.name == "nt" and os.getenv("ANDROID_HOME"):
+            signer = Path(os.environ["ANDROID_HOME"]) / "build-tools/36.0.0/apksigner.bat"
+            if signer.is_file():
+                (root / "config.yml").write_text("apksigner: " + json.dumps(str(signer)) + "\n", encoding="utf-8")
         # Keys from fdroidserver 2.4.6 tests/config/categories.yml and fdroiddata antiFeatures.yml.
         # Lint needs the vocabulary, not repository graphics or translations.
         for kind, names in {
@@ -100,8 +134,10 @@ def main():
                 "Signing isolation")
     for label in ("obtainium", "tag_policy"):
         run(label, [sys.executable, __file__, label])
-    files = [Path(p) for p in WORKFLOWS] + [META / (APP + ".yml"), META / APP / "unsigned.patch",
-                                             Path("docs/obtainium_catch_config.json")]
+    files = [Path(p) for p in WORKFLOWS] + [
+        META / (APP + ".yml"), META / APP / "unsigned.patch",
+        Path("docs/obtainium_catch_config.json"), Path("obtainium/obtainium_catch_config.json")
+    ]
     record = dict(head=output("git", "rev-parse", "HEAD"), timestamp=datetime.now(timezone.utc).isoformat(),
                   checks=results, hashes={p.as_posix(): digest(p) for p in files})
     (LOGS / "distribution.json").write_text(json.dumps(record, indent=2))
@@ -109,6 +145,6 @@ def main():
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
-        {"obtainium": obtainium, "tag_policy": tag_policy}[sys.argv[1]]()
+        {"obtainium": obtainium, "tag_policy": tag_policy, "contracts": contracts}[sys.argv[1]]()
     else:
         main()

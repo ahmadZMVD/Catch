@@ -35,7 +35,7 @@ function ConvertFrom-SecureStringPlain {
     param([System.Security.SecureString]$SecureValue)
     $Bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($SecureValue)
     try {
-        return [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($Bstr)
+        return [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($Bstr)
     } finally {
         [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($Bstr)
     }

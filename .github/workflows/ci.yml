@@ -5,19 +5,28 @@ on:
     branches:
       - main
       - master
+      - phase3
   pull_request:
     branches:
       - main
       - master
+  workflow_dispatch: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  verify:
+  android-ci:
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2 -Xmx3g
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -25,21 +34,37 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: actions/setup-node@v5
+      - name: Install Android SDK and prepare the wrapper
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          export ANDROID_SDK_ROOT="$sdk"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+          (yes || true) | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+          "$manager" --sdk_root="$sdk" "platform-tools" "build-tools;36.0.0" "platforms;android-36" "platforms;android-36.1"
+          test -s "$sdk/platforms/android-36.1/android.jar"
+          chmod +x ./gradlew
+      - uses: gradle/actions/setup-gradle@v5
         with:
-          node-version: '24'
-      - uses: actions/setup-python@v5
+          gradle-version: '9.3.1'
+          cache-disabled: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.22.0'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - name: Install Android SDK packages
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0"
       - name: Install native validators
+        shell: bash
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.9
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           python -m pip install fdroidserver==2.4.6
-      - name: Verify wrapper builds, Android and Worker tests, negative signing and static audit
+      - name: Run all 14 cold gates including Android tests, debug builds, D4 and Worker tests
         run: python scripts/verify_phase3.py
       - name: Save diagnostics on verification failure
         if: failure()
@@ -47,6 +72,56 @@ jobs:
         with:
           name: phase3-diagnostics
           retention-days: 7
-          path: |
-            artifacts/phase3_logs/
-            app/build/test-results/testDebugUnitTest/
+          path: artifacts/phase3_logs/
+      - name: Require five nonempty debug outputs
+        shell: bash
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+            test -s "app/build/outputs/apk/debug/app-$abi-debug.apk"
+          done
+      - name: Prove the standalone signing task also fails with the exact D4 message
+        shell: bash
+        run: |
+          unset KEYSTORE_BASE64 KEYSTORE_PATH STORE_PASSWORD KEY_ALIAS KEY_PASSWORD
+          for key in "${!CATCH_RELEASE_@}"; do unset "$key"; done
+          log="$RUNNER_TEMP/d4.log"
+          if ./gradlew :app:verifyReleaseSigningSecrets --no-daemon --console=plain >"$log" 2>&1; then
+            echo "::error::Signing succeeded without credentials"
+            exit 1
+          fi
+          PYTHONPATH=scripts python -c 'import sys, verify_phase3 as gate; sys.exit(0 if gate.signing_failure(sys.stdin.read()) else "Unexpected D4 failure")' < "$log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catch-debug-apks
+          path: app/build/outputs/apk/debug/app-*-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish JUnit XML
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-junit
+          path: app/build/test-results/testDebugUnitTest/TEST-*.xml
+          retention-days: 7
+
+  worker-and-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.22.0'
+          cache: npm
+          cache-dependency-path: relay-worker/package-lock.json
+      - name: Test the locked Worker independently
+        working-directory: relay-worker
+        shell: bash
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm test
+      - name: Verify Room, wire hashes, tracked files, Obtainium and the isolated recipe
+        run: python3 scripts/verify_distribution.py contracts

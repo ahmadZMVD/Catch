@@ -28,6 +28,8 @@ This Cloudflare Worker + D1 relay powers Catch's Phase 2 Telegram song delivery 
 
 ## 3. One-Command Deploy & Setup
 
+Use Node 22.22.0, Python 3.11+ and an authenticated Wrangler session in the intended account. Keep local D1 and bot settings out of commits. Run these commands only during an authorized live deployment.
+
 Both scripts run `tsc --noEmit` + `npm test` first, create/migrate the remote D1 database (`schema.sql`), securely prompt for `BOT_TOKEN` (never echoed or written to disk), upload Wrangler secrets, deploy the Worker, call Telegram `setWebhook`, and verify `getWebhookInfo` + `GET /health`.
 
 ### Windows (PowerShell 5.1+)
@@ -62,10 +64,12 @@ python3 scripts/smoke_test_live.py \
 ### Non-Interactive (With Your Own Chat ID & Webhook Secret)
 
 ```bash
-python3 scripts/smoke_test_live.py \
+read -rsp 'Webhook secret: ' CATCH_WEBHOOK_SECRET
+echo
+CATCH_WEBHOOK_SECRET="$CATCH_WEBHOOK_SECRET" python3 scripts/smoke_test_live.py \
   --base-url "https://relay.yourdomain.com" \
-  --webhook-secret "<YOUR_WEBHOOK_SECRET>" \
   --chat-id 123456789
+unset CATCH_WEBHOOK_SECRET
 ```
 
 Expected output ends with `"all_passed": true`.

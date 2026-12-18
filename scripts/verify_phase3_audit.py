@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
 
-from verify_distribution import obtainium
+from verify_distribution import obtainium, schema, tracked_files
 from verify_phase3 import GATES, signing_failure
 from verify_release import (ABIS, ANDROID, APP, FORBIDDEN, LOGS, PERMISSIONS, digest, output,
                             require, verify_archive, verify_dependencies)
@@ -53,6 +53,8 @@ def yaml(path):
                 i += 1
             require(body, "Empty literal")
             field = "\n".join(body)
+        elif field == "{}":
+            field = {}
         elif field:
             require(field[0] not in "*!&[{>#|%" and ": " not in field and " #" not in field, "Unsupported YAML")
             if field.startswith("'"):
@@ -120,7 +122,7 @@ def manifests():
 
 
 def hygiene():
-    tracked = output("git", "ls-files").splitlines()
+    tracked = tracked_files()
     require(not any(p.startswith((".aistudio/", "public/assets/aistudio/")) or p == "metadata.json"
                     or p.endswith((".keystore", ".jks", ".p12")) for p in tracked), "Repository assets")
     require(not list(Path(".").glob("debug.keystore*")), "Root keystore")
@@ -149,15 +151,6 @@ def implementation():
     return sorted(groups)
 
 
-def schema():
-    room, = Path("app/schemas").rglob("2.json")
-    require(room.parent.name == APP + ".data.local.AppDatabase" and digest(room) ==
-            "0e75b2bdbe8191f3af72b0c440421f9f11e6316321ad7174e376c005dd2c7f82", "Room v2")
-    for path in ("app/src/test/resources/wire_contracts.json", "relay-worker/test/fixtures/wire_contracts.json"):
-        require(digest(Path(path)) == "c88dc032f7a2b605c04ff5b629b241788ad200c8998195387323d58241c30b0c", path)
-    return digest(room)
-
-
 def ascii_files():
     files = list(Path("app/src").rglob("*.kt"))
     require(files and all(p.read_bytes().isascii() for p in files), "Kotlin encoding")
@@ -172,17 +165,26 @@ def native():
     for name in ("actionlint", "fdroid", "patch", "apply", "obtainium", "tag_policy"):
         result = data["checks"][name]
         require(result["command"] and result["exit_code"] == 0, name)
-    require(len(data["hashes"]) == 5 and all(digest(Path(k)) == v for k, v in data["hashes"].items()), "Metadata changed")
+    require(len(data["hashes"]) == 6 and all(digest(Path(k)) == v for k, v in data["hashes"].items()), "Metadata changed")
 
 
-def workflows():
+def workflow_policy():
     ci, release = yaml(CI), yaml(RELEASE)
-    require(ci["on"] == {k: {"branches": ["main", "master"]} for k in ["push", "pull_request"]}, "CI trigger")
+    require(ci["on"] == {"push": {"branches": ["main", "master", "phase3"]},
+                         "pull_request": {"branches": ["main", "master"]}, "workflow_dispatch": {}}, "CI trigger")
+    require(ci["permissions"] == {"contents": "read"} and set(ci["jobs"]) == {"android-ci", "worker-and-contracts"},
+            "CI permissions or checks")
+    worker_steps = ci["jobs"]["worker-and-contracts"]["steps"]
+    require(any(s.get("working-directory") == "relay-worker" and
+                s.get("run") == "npm ci\nnpx tsc --noEmit\nnpm test" for s in worker_steps), "Worker checks")
+    require(any(s.get("run") == "python3 scripts/verify_distribution.py contracts" for s in worker_steps), "Contracts")
+    require(":app:verifyReleaseSigningSecrets" in CI.read_text() and "signing_failure(" in CI.read_text(), "D4")
     triggers = release["on"]
     require(set(triggers) == {"push", "workflow_dispatch"} and triggers["push"] == {"tags": ["v*.*.*"]}
             and triggers["workflow_dispatch"]["inputs"]["tag_name"]["required"] == "true", "Release trigger")
-    require(release["permissions"] == {"contents":"write","attestations":"write","id-token":"write"}, "Permissions")
-    for doc, job in [(ci,"verify"), (release,"release")]:
+    require(release["permissions"] == {"contents": "write"} and release["jobs"]["release"]["permissions"] ==
+            {"contents": "write", "attestations": "write", "id-token": "write"}, "Permissions")
+    for doc, job in [(ci, "android-ci"), (release, "release")]:
         steps = doc["jobs"][job]["steps"]
         require(any(s.get("run") == "python scripts/verify_phase3.py" for s in steps), "Cold gates")
     require("secrets." not in CI.read_text() and "assembleRelease" not in CI.read_text(), "CI signing")
@@ -191,7 +193,19 @@ def workflows():
         "--check-tag-only", "verify_phase3.py", "collectReleaseApks", "sha256sum --strict",
         "actions/attest-build-provenance@v2", "gh release create")]
     require(indices == sorted(set(indices)) and "--verify-tag" in runs[indices[-1]], "Release order")
-    require(all("secrets." not in str(s) for i,s in enumerate(steps) if i != indices[2]), "Secret scope")
+    keys = {"KEYSTORE_BASE64", "STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"}
+    presence = {k: "${{ secrets." + k + " != '' }}" for k in keys}
+    require(steps[0]["env"] == {**presence, "CATCH_CERT_SHA256": "${{ vars.CATCH_CERT_SHA256 }}"}
+            and 'exit "$missing"' in runs[0], "Signing preflight")
+    require(steps[indices[2]]["env"] == {k: "${{ secrets." + k + " }}" for k in keys}, "Signing credentials")
+    require(all("secrets." not in str(s) for i, s in enumerate(steps) if i != indices[2] and i != 0)
+            and "secrets." not in runs[0], "Secret scope")
+    require("gh release upload" in runs[indices[-1]] and "--clobber" in runs[indices[-1]], "Release update")
+    return indices
+
+
+def workflows():
+    indices = workflow_policy()
     native()
     return indices
 
@@ -201,12 +215,14 @@ def metadata():
     obtainium()
     data = yaml(Path("metadata", APP + ".yml"))
     build, = data["Builds"]
-    require(build["versionCode"] == "200" and build["commit"] == "v2.0.0" and
+    require(build["versionCode"] == data["CurrentVersionCode"] == "200" and
+            build["versionName"] == data["CurrentVersion"] == "2.0.0" and build["commit"] == "v2.0.0" and
             build["patch"] == ["unsigned.patch"] and build["gradle"] == ["yes"] and data["License"] == "MIT", "Recipe")
     root = Path("fastlane/metadata/android/en-US")
     for name in ("title", "short_description", "full_description", "changelogs/200"):
         value = (root / (name + ".txt")).read_text(encoding="utf-8").strip()
-        require(value and (name != "title" or value == "Catch") and (name != "short_description" or len(value) <= 80), name)
+        limit = {"title": 30, "short_description": 80, "full_description": 4000, "changelogs/200": 500}[name]
+        require(0 < len(value) <= limit and (name != "title" or value == "Catch"), name)
     return "Native lint, isolated patch, Obtainium v2 structure and filter"
 
 def command(key):
