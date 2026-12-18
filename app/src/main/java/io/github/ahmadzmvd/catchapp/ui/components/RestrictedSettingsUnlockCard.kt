@@ -19,8 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,7 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.ahmadzmvd.catchapp.ui.CatchSongUiState
 import io.github.ahmadzmvd.catchapp.ui.theme.LocalBoneTokens
-import io.github.ahmadzmvd.catchapp.util.RestrictedUnlockStep
+import io.github.ahmadzmvd.catchapp.oem.*
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.saveable.rememberSaveable
 import io.github.ahmadzmvd.catchapp.util.SystemHealthStatus
 
 /**
@@ -114,8 +114,7 @@ fun LegacyPrototypeWarningCard(
 }
 
 /**
- * Guided 4-step system setup card with embedded Android 13-16 Restricted Settings
- * unlock flow (`Step 2A -> Step 2B -> Step 2C`).
+ * Setup with conditional restriction help, service disclosure and battery guidance.
  */
 @Composable
 fun SystemSetupWizardCard(
@@ -129,6 +128,7 @@ fun SystemSetupWizardCard(
 ) {
     val tokens = LocalBoneTokens.current
     val health = uiState.healthStatus
+    val profile = OemProfileDetector.detect(DeviceBuildInfo.current(), health.isGoogleQuickSearchInstalled)
 
     Surface(
         color = tokens.cardSurface,
@@ -194,27 +194,8 @@ fun SystemSetupWizardCard(
 
             HorizontalDivider(thickness = 0.75.dp, color = tokens.borderHairline)
 
-            SetupStepRow(
-                stepNumber = "2",
-                title = "Catch Accessibility Service",
-                subtitle = if (health.isAccessibilityServiceEnabled) {
-                    "Active \u2022 Passively gated until tile is tapped"
-                } else {
-                    "Taps Circle to Search Music button & saves song title"
-                },
-                isComplete = health.isAccessibilityServiceEnabled,
-                actionLabel = if (health.isAccessibilityServiceEnabled) "Enabled" else "Enable",
-                testTag = "setup_enable_accessibility_button",
-                onActionClick = onOpenAccessibilitySettings
-            )
-
-            if (!health.isAccessibilityServiceEnabled) {
-                RestrictedSettingsUnlockCard(
-                    health = health,
-                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                    onOpenAppInfoForRestrictedSettings = onOpenAppInfoForRestrictedSettings
-                )
-            }
+            RestrictedSettingsUnlockCard(health, profile.guide, onOpenAccessibilitySettings,
+                onOpenAppInfoForRestrictedSettings, onRequestBatteryUnrestricted)
 
             HorizontalDivider(thickness = 0.75.dp, color = tokens.borderHairline)
 
@@ -231,22 +212,6 @@ fun SystemSetupWizardCard(
                 testTag = "setup_notification_permission_button",
                 onActionClick = onRequestNotificationPermission
             )
-
-            HorizontalDivider(thickness = 0.75.dp, color = tokens.borderHairline)
-
-            SetupStepRow(
-                stepNumber = "4",
-                title = "Background Battery Protection (Unrestricted)",
-                subtitle = if (health.isBatteryOptimizationIgnored) {
-                    "Unrestricted \u2022 Protected from background limits"
-                } else {
-                    "Prevents OEM battery limits from suspending tile"
-                },
-                isComplete = health.isBatteryOptimizationIgnored,
-                actionLabel = if (health.isBatteryOptimizationIgnored) "Protected" else "Unrestrict",
-                testTag = "setup_battery_unrestricted_button",
-                onActionClick = onRequestBatteryUnrestricted
-            )
         }
     }
 }
@@ -254,220 +219,31 @@ fun SystemSetupWizardCard(
 @Composable
 fun RestrictedSettingsUnlockCard(
     health: SystemHealthStatus,
+    guide: OemStepGuide,
     onOpenAccessibilitySettings: () -> Unit,
-    onOpenAppInfoForRestrictedSettings: () -> Unit
+    onOpenAppInfoForRestrictedSettings: () -> Unit,
+    onReviewBattery: () -> Unit
 ) {
-    val tokens = LocalBoneTokens.current
-    var showRestrictedGuide by remember { mutableStateOf(true) }
-    var showOemTips by remember { mutableStateOf(false) }
-    val activeUnlockStep = health.currentRestrictedUnlockStep
-
-    Surface(
-        color = tokens.backgroundPrimary,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(0.75.dp, tokens.borderHairline),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("restricted_settings_unlock_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showRestrictedGuide = !showRestrictedGuide },
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Security,
-                        contentDescription = null,
-                        tint = tokens.accentInteractive,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Android 13+ Restricted Settings Unlock (2A -> 2B -> 2C)",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = tokens.textPrimary
-                    )
-                }
-                Icon(
-                    imageVector = if (showRestrictedGuide) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = "Toggle guide",
-                    tint = tokens.textSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
+    val enabled = health.isAccessibilityServiceEnabled
+    var reported by rememberSaveable(enabled) { mutableStateOf(false) }
+    Column(Modifier.testTag("restricted_settings_unlock_card"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!enabled && guide.restricted != null) {
+            TextButton(modifier = Modifier.testTag("report_restriction"), onClick = { reported = !reported }) {
+                Text(if (reported) "Hide restriction help" else "Android blocked access?")
             }
-
-            if (showRestrictedGuide) {
-                RestrictedUnlockSubstepCard(
-                    badge = "2A",
-                    isCurrentStep = activeUnlockStep == RestrictedUnlockStep.STEP_2A_TRIGGER_PROMPT,
-                    isCompleted = health.hasVisitedAccessibilitySettings,
-                    instruction = "Tap Catch in Accessibility; tap Close on 'Denied access' popup.",
-                    buttonLabel = "1. Open List",
-                    buttonTestTag = "step_2a_accessibility_button",
-                    onClick = onOpenAccessibilitySettings
-                )
-
-                RestrictedUnlockSubstepCard(
-                    badge = "2B",
-                    isCurrentStep = activeUnlockStep == RestrictedUnlockStep.STEP_2B_ALLOW_IN_APP_INFO,
-                    isCompleted = health.hasVisitedAppInfoSettings,
-                    instruction = "In App Info, tap \u22EE (top-right) -> Allow restricted settings.",
-                    buttonLabel = "2. App Info (\u22EE)",
-                    buttonTestTag = "open_app_info_restricted_button",
-                    onClick = onOpenAppInfoForRestrictedSettings
-                )
-
-                RestrictedUnlockSubstepCard(
-                    badge = "2C",
-                    isCurrentStep = activeUnlockStep == RestrictedUnlockStep.STEP_2C_ENABLE_ACCESSIBILITY,
-                    isCompleted = health.isAccessibilityServiceEnabled,
-                    instruction = "Return to Accessibility -> Installed apps and switch Catch ON.",
-                    buttonLabel = "3. Enable Catch",
-                    buttonTestTag = "step_2c_enable_button",
-                    onClick = onOpenAccessibilitySettings
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (showOemTips) "Hide OEM Tips" else "Xiaomi / Samsung Tips",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = tokens.accentInteractive,
-                        modifier = Modifier
-                            .clickable { showOemTips = !showOemTips }
-                            .padding(4.dp)
-                            .testTag("toggle_oem_tips_button")
-                    )
-                }
-
-                if (showOemTips) {
-                    Text(
-                        text = "\u2022 Samsung: Turn off Settings -> Security and privacy -> Auto Blocker if blocked.\n" +
-                            "\u2022 Xiaomi HyperOS: Scroll down in App Info -> Enable 'Allow restricted settings'.",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 10.sp,
-                            lineHeight = 13.sp
-                        ),
-                        color = tokens.textSecondary
-                    )
-                }
+            if (reported) {
+                SetupStepRow("2A", "Review restricted settings", guide.restricted, false,
+                    "App info", "open_app_info_restricted_button", onOpenAppInfoForRestrictedSettings)
             }
         }
-    }
-}
-
-@Composable
-private fun RestrictedUnlockSubstepCard(
-    badge: String,
-    isCurrentStep: Boolean,
-    isCompleted: Boolean,
-    instruction: String,
-    buttonLabel: String,
-    buttonTestTag: String,
-    onClick: () -> Unit
-) {
-    val tokens = LocalBoneTokens.current
-    val borderColor = when {
-        isCurrentStep -> tokens.accentInteractive
-        isCompleted -> tokens.statusReady
-        else -> tokens.borderHairline
-    }
-    Surface(
-        color = tokens.cardSurface,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(if (isCurrentStep) 1.25.dp else 0.75.dp, borderColor),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                color = when {
-                    isCompleted -> tokens.statusReadyBg
-                    isCurrentStep -> tokens.accentInteractive.copy(alpha = 0.14f)
-                    else -> tokens.iconBadgeSurface
-                },
-                shape = RoundedCornerShape(6.dp)
-            ) {
-                Text(
-                    text = badge,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = when {
-                        isCompleted -> tokens.statusReady
-                        isCurrentStep -> tokens.accentInteractive
-                        else -> tokens.textSecondary
-                    },
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                )
-            }
-
-            Text(
-                text = instruction,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 11.sp,
-                    lineHeight = 13.sp
-                ),
-                color = tokens.textSecondary,
-                modifier = Modifier.weight(1f)
-            )
-
-            Surface(
-                color = if (isCurrentStep) tokens.accentPrimary else tokens.backgroundPrimary,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(0.75.dp, if (isCurrentStep) tokens.accentPrimary else tokens.borderHairline),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onClick)
-                    .testTag(buttonTestTag)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = buttonLabel,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = if (isCurrentStep) tokens.accentOnPrimary else tokens.textPrimary
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                        contentDescription = null,
-                        tint = if (isCurrentStep) tokens.accentOnPrimary else tokens.textPrimary,
-                        modifier = Modifier.size(11.dp)
-                    )
-                }
-            }
-        }
+        SetupStepRow("2B", "Catch Accessibility",
+            "When you start capture, Catch reads Google app screen text, taps Music, " +
+                "saves song details and dismisses the overlay. You control access in " + guide.accessibility,
+            enabled, if (enabled) "Enabled" else "Enable", "setup_enable_accessibility_button",
+            onOpenAccessibilitySettings)
+        SetupStepRow("2C", "Review background activity",
+            "Optional. If available, review " + guide.battery,
+            health.isBatteryOptimizationIgnored, "Review", "setup_battery_unrestricted_button", onReviewBattery)
     }
 }
 

@@ -33,6 +33,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
@@ -654,13 +655,15 @@ class PlatformCompatTest {
             composeTestRule.onAllNodesWithTag("catch_now_button").fetchSemanticsNodes().isEmpty()
         )
 
-        // Verify legacy prototype warning card and Restricted Settings 2A -> 2B -> 2C buttons are present
+        // Show the restricted path only after the user reports a block.
         composeTestRule.onNodeWithTag("legacy_prototype_warning_card").assertIsDisplayed()
         composeTestRule.onNodeWithTag("uninstall_legacy_prototype_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("restricted_settings_unlock_card").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("step_2a_accessibility_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("open_app_info_restricted_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("step_2c_enable_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("open_app_info_restricted_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("report_restriction").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("open_app_info_restricted_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("setup_enable_accessibility_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("setup_battery_unrestricted_button").performScrollTo().assertIsDisplayed()
         assertTrue(
             "store_session_auto_unlock_button must be absent under FM-22 Play Protect lock",
             composeTestRule.onAllNodesWithTag("store_session_auto_unlock_button").fetchSemanticsNodes().isEmpty()

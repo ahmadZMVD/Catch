@@ -5,6 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.content.pm.PackageManager
+import io.github.ahmadzmvd.catchapp.oem.LaunchResult
+import io.github.ahmadzmvd.catchapp.oem.OemIntentRouter
+import io.github.ahmadzmvd.catchapp.oem.SettingsDestination
 import android.os.PowerManager
 import android.provider.Settings
 import io.github.ahmadzmvd.catchapp.service.GoogleMusicAccessibilityService
@@ -53,14 +57,6 @@ data class SystemHealthStatus(
     val activeRestrictedUnlockSubstep: RestrictedUnlockStep
         get() = currentRestrictedUnlockStep
 
-    /**
-     * On Android 13+ (API 33+), sideloaded APKs require unlocking "Allow restricted settings"
-     * in App Info after first triggering the "App was denied access" prompt in Accessibility settings.
-     */
-    val isLikelyBlockedByRestrictedSettings: Boolean
-        get() = !isAccessibilityServiceEnabled &&
-            hasVisitedAccessibilitySettings &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 }
 
 object SystemPermissionHelper {
@@ -131,8 +127,13 @@ object SystemPermissionHelper {
 
     fun isGoogleAppInstalled(context: Context): Boolean {
         return try {
-            context.packageManager.getPackageInfo(GOOGLE_QSB_PACKAGE, 0)
-            true
+            val manager = context.packageManager
+            val info = manager.getApplicationInfo(GOOGLE_QSB_PACKAGE, 0)
+            when (manager.getApplicationEnabledSetting(GOOGLE_QSB_PACKAGE)) {
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> info.enabled
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+                else -> false
+            }
         } catch (_: Exception) {
             false
         }
@@ -180,53 +181,15 @@ object SystemPermissionHelper {
 
     fun uninstallLegacyPrototype(context: Context) = promptUninstallLegacyPrototype(context)
 
-    /**
-     * Opens App Info so the user can allow restricted settings on Android 13+ or configure
-     * unrestricted background battery usage.
-     */
-    fun openAppDetailsSettings(context: Context) {
-        try {
-            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", context.packageName, null)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            openAccessibilitySettings(context)
+    fun openSettings(context: Context, destination: SettingsDestination): LaunchResult {
+        val result = OemIntentRouter.open(context, destination)
+        if (result == LaunchResult.Failed) {
+            val path = if (destination == SettingsDestination.ACCESSIBILITY)
+                "Accessibility > Catch" else "Apps > Catch"
+            android.widget.Toast.makeText(context, "Open Settings > $path manually.",
+                android.widget.Toast.LENGTH_LONG).show()
         }
-    }
-
-    fun openAccessibilitySettings(context: Context) {
-        try {
-            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            val fallback = Intent(Settings.ACTION_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(fallback)
-        }
-    }
-
-    fun requestIgnoreBatteryOptimizations(context: Context) {
-        try {
-            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            try {
-                val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(fallback)
-            } catch (_: Exception) {
-                openAppDetailsSettings(context)
-            }
-        }
+        return result
     }
 
     /**

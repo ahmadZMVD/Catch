@@ -1,6 +1,8 @@
 package io.github.ahmadzmvd.catchapp.ui
 
 import android.Manifest
+import io.github.ahmadzmvd.catchapp.oem.LaunchResult
+import io.github.ahmadzmvd.catchapp.oem.SettingsDestination
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -394,6 +396,15 @@ fun SongHistoryScreen(
                         }
                     }
 
+                    if (!uiState.healthStatus.isGoogleQuickSearchInstalled) {
+                        item(key = "google_unavailable") {
+                            Text(
+                                "Capture unavailable. Install or enable the Google app to use music recognition.",
+                                color = tokens.textPrimary, modifier = Modifier.testTag("google_unavailable")
+                            )
+                        }
+                    }
+
                     item(key = "setup_wizard_card") {
                         AnimatedVisibility(
                             visible = uiState.isSetupCardExpanded || !uiState.healthStatus.isCoreReady,
@@ -431,12 +442,12 @@ fun SongHistoryScreen(
                                     }
                                 },
                                 onOpenAppInfoForRestrictedSettings = {
-                                    viewModel.markVisitedAppInfoSettings()
-                                    SystemPermissionHelper.openAppDetailsSettings(context)
+                                    if (SystemPermissionHelper.openSettings(context, SettingsDestination.APP_INFO) ==
+                                        LaunchResult.LaunchedPrimary) viewModel.markVisitedAppInfoSettings()
                                 },
                                 onOpenAccessibilitySettings = {
-                                    viewModel.markVisitedAccessibilitySettings()
-                                    SystemPermissionHelper.openAccessibilitySettings(context)
+                                    if (SystemPermissionHelper.openSettings(context, SettingsDestination.ACCESSIBILITY) ==
+                                        LaunchResult.LaunchedPrimary) viewModel.markVisitedAccessibilitySettings()
                                 },
                                 onRequestNotificationPermission = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -444,7 +455,7 @@ fun SongHistoryScreen(
                                     }
                                 },
                                 onRequestBatteryUnrestricted = {
-                                    SystemPermissionHelper.requestIgnoreBatteryOptimizations(context)
+                                    SystemPermissionHelper.openSettings(context, SettingsDestination.BATTERY)
                                 },
                                 onDismissSetupCard = {
                                     viewModel.setSetupCardExpanded(false)
