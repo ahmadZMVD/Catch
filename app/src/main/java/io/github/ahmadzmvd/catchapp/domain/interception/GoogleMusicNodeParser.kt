@@ -427,10 +427,11 @@ object GoogleMusicNodeParser {
 
         stack.addLast(root to 0)
 
-        while (stack.isNotEmpty() && result.size < MAX_TRAVERSAL_NODES) {
+        while (stack.isNotEmpty() && visitedIdentity.size < MAX_TRAVERSAL_NODES) {
             val (current, depth) = stack.removeLast()
             if (depth > MAX_TRAVERSAL_DEPTH) continue
             if (!visitedIdentity.add(current)) continue
+            if (depth > 0 && !current.isVisibleToUser) continue
 
             if (current.isVisibleToUser) {
                 val cleanText = sanitizeNodeText(current.text)
@@ -458,8 +459,10 @@ object GoogleMusicNodeParser {
                 }
             }
 
+            if (depth == MAX_TRAVERSAL_DEPTH) continue
             val children = current.children
-            for (i in children.size - 1 downTo 0) {
+            val remaining = MAX_TRAVERSAL_NODES - visitedIdentity.size
+            for (i in minOf(remaining, children.size) - 1 downTo 0) {
                 stack.addLast(children[i] to (depth + 1))
             }
         }

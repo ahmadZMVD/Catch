@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -81,7 +82,13 @@ class CatchViewModel(
     private val secretStore: EncryptedSecretStore? = (appContext.applicationContext as? CatchApplication)?.encryptedSecretStore,
     private val pairingManager: TelegramPairingManager? = (appContext.applicationContext as? CatchApplication)?.telegramPairingManager,
     private val workScheduler: TelegramWorkScheduler? = (appContext.applicationContext as? CatchApplication)?.telegramWorkScheduler,
-    private val allowInsecureLocalhostForTest: Boolean = false
+    private val allowInsecureLocalhostForTest: Boolean = false,
+    private val evaluateHealth: suspend (Context, UserPreferencesState) -> SystemHealthStatus = { context, prefs ->
+        SystemPermissionHelper.evaluateSystemHealth(
+            context, prefs.isTileAddedToQuickSettings,
+            prefs.hasVisitedAccessibilitySettings, prefs.hasVisitedAppInfo
+        )
+    }
 ) : ViewModel() {
 
     private val searchQueryFlow = MutableStateFlow("")
@@ -108,19 +115,14 @@ class CatchViewModel(
         }
     }
 
+    // Each evaluation finishes before the next. Conflate bursts, discard stale IPC results.
     private val healthStatusFlow = combine(
         preferencesRepository.preferencesFlow,
         healthRefreshTrigger
-    ) { prefs, _ ->
-        SystemPermissionHelper.evaluateSystemHealth(
-            context = appContext,
-            isTileAddedFlag = prefs.isTileAddedToQuickSettings,
-            hasVisitedAccessibilityFlag = prefs.hasVisitedAccessibilitySettings,
-            hasVisitedAppInfoFlag = prefs.hasVisitedAppInfo
-        )
-    }.flowOn(Dispatchers.IO)
-
-    private val initialHealth = SystemPermissionHelper.evaluateSystemHealth(appContext)
+    ) { prefs, requestId ->
+        val result = evaluateHealth(appContext, prefs)
+        result.takeIf { requestId == healthRefreshTrigger.value }
+    }.filterNotNull().flowOn(Dispatchers.IO)
 
     val uiState: StateFlow<CatchSongUiState> = combine(
         filteredSongsFlow,
@@ -177,7 +179,7 @@ class CatchViewModel(
             isSetupCardExpanded = shouldExpandSetup,
             interceptionSession = session,
             diagnosticLogs = logs,
-            treeSnapshots = snapshots,
+            treeSnapshots = if (prefs.treeDebuggerEnabled) snapshots else emptyList(),
             lastDeletedSong = deleted,
             exportedPayloadPreview = exported?.second,
             exportedFormatLabel = exported?.first,
@@ -194,10 +196,7 @@ class CatchViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = CatchSongUiState(
-            healthStatus = initialHealth,
-            isSetupCardExpanded = !initialHealth.isCoreReady
-        )
+        initialValue = CatchSongUiState(isSetupCardExpanded = true)
     )
 
     fun refreshSystemHealth() {
@@ -267,21 +266,18 @@ class CatchViewModel(
     fun markTileAdded() {
         viewModelScope.launch {
             preferencesRepository.setTileAddedToQuickSettings(true)
-            refreshSystemHealth()
         }
     }
 
     fun markVisitedAccessibilitySettings() {
         viewModelScope.launch {
             preferencesRepository.setHasVisitedAccessibilitySettings(true)
-            refreshSystemHealth()
         }
     }
 
     fun markVisitedAppInfo() {
         viewModelScope.launch {
             preferencesRepository.setHasVisitedAppInfo(true)
-            refreshSystemHealth()
         }
     }
 
@@ -344,7 +340,7 @@ class CatchViewModel(
         )
         stateMachine.onAccessibilityTreeSnapshot(
             rootSnapshot = simulatedTree,
-            recordTreeSnapshot = true
+            recordTreeSnapshot = uiState.value.preferences.treeDebuggerEnabled
         )
     }
 

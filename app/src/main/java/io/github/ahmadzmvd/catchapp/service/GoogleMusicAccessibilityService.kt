@@ -20,8 +20,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 typealias CatchAccessibilityService = GoogleMusicAccessibilityService
@@ -43,6 +41,13 @@ class GoogleMusicAccessibilityService :
     CircleToSearchInternalAudioEngine.PlatformBridge {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val dismissal = OverlayDismissal(
+        scope = serviceScope,
+        currentSessionId = { InterceptionStateMachine.sharedInstance.sessionState.value.sessionId },
+        ownsForeground = { runCatching { inspectWindowEnvironment().foregroundGoogleOverlay != null }.getOrDefault(false) },
+        pressBack = { runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }.getOrDefault(false) }
+    )
 
     @Volatile
     private var lastNonGoogleForegroundPackage: String? = null
@@ -94,6 +99,7 @@ class GoogleMusicAccessibilityService :
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        dismissal.observeWindowChange()
         val stateMachine = InterceptionStateMachine.sharedInstance
         val currentSession = stateMachine.sessionState.value
 
@@ -110,31 +116,10 @@ class GoogleMusicAccessibilityService :
             lastNonGoogleForegroundPackage = eventPkg
         }
 
-        val app = applicationContext as? CatchApplication
-        val recordSnapshots = app?.isTreeDebuggerEnabledCached ?: true
-
-        try {
-            val windowList = windows
-            for (win in windowList) {
-                val winRoot = try {
-                    win.root
-                } catch (_: Exception) {
-                    null
-                } ?: continue
-                if (winRoot.packageName?.toString() == GoogleMusicNodeParser.GOOGLE_QSB_PACKAGE) {
-                    val snapshot = convertNodeTreeSafely(winRoot)
-                    if (snapshot != null && recordSnapshots) {
-                        if (CircleToSearchInternalAudioEngine.sharedInstance.platformBridge == null) {
-                            stateMachine.onAccessibilityTreeSnapshot(
-                                rootSnapshot = snapshot,
-                                recordTreeSnapshot = true
-                            )
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
+        val app = applicationContext as? CatchApplication ?: return
+        if (!app.isTreeDebuggerEnabledCached || eventPkg != GoogleMusicNodeParser.GOOGLE_QSB_PACKAGE) return
+        val snapshot = runCatching { inspectWindowEnvironment().foregroundGoogleOverlay }.getOrNull() ?: return
+        if (app.isTreeDebuggerEnabledCached) stateMachine.recordTreeSnapshot(currentSession.sessionId, snapshot)
     }
 
     override fun dismissNotificationShadeViaGlobalAction(): Boolean {
@@ -161,63 +146,71 @@ class GoogleMusicAccessibilityService :
         val summaries = mutableListOf<WindowLayerSummary>()
 
         try {
-            val liveWindows = windows
-            val rect = Rect()
-            for (win in liveWindows) {
-                win.getBoundsInScreen(rect)
-                val widthPx = rect.width().coerceAtLeast(0).takeIf { it > 0 } ?: screenW
-                val heightPx = rect.height().coerceAtLeast(0)
-                val root = try {
-                    win.root
-                } catch (_: Exception) {
-                    null
-                }
-                val pkg = root?.packageName?.toString().orEmpty()
-
-                val isBottomNavBarWindow = pkg == "com.android.systemui" &&
-                    heightPx in 10..(screenH * 0.12f).toInt() &&
-                    rect.bottom >= (screenH - 40)
-
-                val winType = when {
-                    isBottomNavBarWindow -> WindowLayerSummary.TYPE_NAVIGATION_BAR
-                    win.type == AccessibilityWindowInfo.TYPE_APPLICATION -> WindowLayerSummary.TYPE_APPLICATION
-                    win.type == AccessibilityWindowInfo.TYPE_SYSTEM -> {
-                        if (pkg == "com.android.systemui" && heightPx > screenH * 0.20f) {
-                            WindowLayerSummary.TYPE_STATUS_BAR
-                        } else {
-                            WindowLayerSummary.TYPE_SYSTEM
-                        }
+            windows.useOwnedWindows { liveWindows ->
+                val rect = Rect()
+                for (win in liveWindows) {
+                    win.getBoundsInScreen(rect)
+                    val widthPx = rect.width().coerceAtLeast(0).takeIf { it > 0 } ?: screenW
+                    val heightPx = rect.height().coerceAtLeast(0)
+                    val root = try {
+                        win.root
+                    } catch (_: Exception) {
+                        null
                     }
-                    else -> WindowLayerSummary.TYPE_SYSTEM
+                    try {
+                        val pkg = root?.packageName?.toString().orEmpty()
+
+                        val isBottomNavBarWindow = pkg == "com.android.systemui" &&
+                            heightPx in 10..(screenH * 0.12f).toInt() &&
+                            rect.bottom >= (screenH - 40)
+
+                        val winType = when {
+                            isBottomNavBarWindow -> WindowLayerSummary.TYPE_NAVIGATION_BAR
+                            win.type == AccessibilityWindowInfo.TYPE_APPLICATION -> WindowLayerSummary.TYPE_APPLICATION
+                            win.type == AccessibilityWindowInfo.TYPE_SYSTEM -> {
+                                if (pkg == "com.android.systemui" && heightPx > screenH * 0.20f) {
+                                    WindowLayerSummary.TYPE_STATUS_BAR
+                                } else {
+                                    WindowLayerSummary.TYPE_SYSTEM
+                                }
+                            }
+                            else -> WindowLayerSummary.TYPE_SYSTEM
+                        }
+
+                        val isShadeQuickSettings = pkg == "com.android.systemui" &&
+                            !isBottomNavBarWindow &&
+                            heightPx > screenH * 0.20f
+
+                        val googleSnapshot = if (pkg == GoogleMusicNodeParser.GOOGLE_QSB_PACKAGE && root != null) {
+                            convertNodeTreeSafely(root)
+                        } else {
+                            null
+                        }
+
+                        summaries.add(
+                            WindowLayerSummary(
+                                windowType = winType,
+                                packageName = pkg,
+                                boundsWidthPx = widthPx,
+                                boundsHeightPx = heightPx,
+                                screenWidthPx = screenW,
+                                screenHeightPx = screenH,
+                                isActive = win.isActive,
+                                isFocused = win.isFocused,
+                                containsQuickSettingsNodes = isShadeQuickSettings,
+                                isTrampolineActivity = TileTriggerTrampolineActivity.isTrampolineCurrentlyActive && pkg == packageName,
+                                navBarCenterX = if (isBottomNavBarWindow && !rect.isEmpty) rect.exactCenterX() else null,
+                                navBarCenterY = if (isBottomNavBarWindow && !rect.isEmpty) rect.exactCenterY() else null,
+                                rootSnapshot = googleSnapshot
+                            )
+                        )
+                    } finally {
+                        root?.releaseOwned()
+                    }
                 }
-
-                val isShadeQuickSettings = pkg == "com.android.systemui" &&
-                    !isBottomNavBarWindow &&
-                    heightPx > screenH * 0.20f
-
-                val googleSnapshot = if (pkg == GoogleMusicNodeParser.GOOGLE_QSB_PACKAGE && root != null) {
-                    convertNodeTreeSafely(root)
-                } else {
-                    null
-                }
-
-                summaries.add(
-                    WindowLayerSummary(
-                        windowType = winType,
-                        packageName = pkg,
-                        boundsWidthPx = widthPx,
-                        boundsHeightPx = heightPx,
-                        screenWidthPx = screenW,
-                        screenHeightPx = screenH,
-                        containsQuickSettingsNodes = isShadeQuickSettings,
-                        isTrampolineActivity = TileTriggerTrampolineActivity.isTrampolineCurrentlyActive && pkg == packageName,
-                        navBarCenterX = if (isBottomNavBarWindow && !rect.isEmpty) rect.exactCenterX() else null,
-                        navBarCenterY = if (isBottomNavBarWindow && !rect.isEmpty) rect.exactCenterY() else null,
-                        rootSnapshot = googleSnapshot
-                    )
-                )
             }
         } catch (_: Exception) {
+            summaries.clear()
         }
 
         if (summaries.isEmpty()) {
@@ -226,7 +219,7 @@ class GoogleMusicAccessibilityService :
             } catch (_: Exception) {
                 null
             }
-            if (activeRoot != null) {
+            activeRoot?.useOwned {
                 val pkg = activeRoot.packageName?.toString().orEmpty()
                 val rect = Rect()
                 activeRoot.getBoundsInScreen(rect)
@@ -305,32 +298,37 @@ class GoogleMusicAccessibilityService :
     }
 
     fun clickCircleToSearchMusicButton(targetViewId: String?, targetLabel: String): Boolean {
-        val rootsToSearch = mutableListOf<AccessibilityNodeInfo>()
-        try {
-            for (win in windows) {
-                val r = try {
-                    win.root
-                } catch (_: Exception) {
-                    null
-                } ?: continue
-                if (r.packageName?.toString() == GoogleMusicNodeParser.GOOGLE_QSB_PACKAGE) {
-                    rootsToSearch.add(r)
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        fun retainGoogleRoot(root: AccessibilityNodeInfo?) {
+            if (root == null) return
+            var retained = false
+            try {
+                if (root.packageName?.toString() == GoogleMusicNodeParser.GOOGLE_QSB_PACKAGE && root !in roots) {
+                    retained = roots.add(root)
                 }
+            } finally {
+                if (!retained) root.releaseOwned()
             }
-            val active = try {
-                rootInActiveWindow
-            } catch (_: Exception) {
-                null
-            }
-            if (active != null &&
-                active.packageName?.toString() == GoogleMusicNodeParser.GOOGLE_QSB_PACKAGE &&
-                rootsToSearch.none { it == active }
-            ) {
-                rootsToSearch.add(active)
-            }
-        } catch (_: Exception) {
         }
 
+        try {
+            windows.useOwnedWindows { layers ->
+                for (win in layers) retainGoogleRoot(runCatching { win.root }.getOrNull())
+            }
+            retainGoogleRoot(runCatching { rootInActiveWindow }.getOrNull())
+            return clickGoogleRoots(roots, targetViewId, targetLabel)
+        } catch (_: Exception) {
+            return false
+        } finally {
+            roots.forEach { it.releaseOwned() }
+        }
+    }
+
+    private fun clickGoogleRoots(
+        rootsToSearch: List<AccessibilityNodeInfo>,
+        targetViewId: String?,
+        targetLabel: String
+    ): Boolean {
         val (screenW, screenH) = PlatformCompat.resolveScreenBounds(applicationContext)
         val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 3.0f
         val rect = Rect()
@@ -345,6 +343,7 @@ class GoogleMusicAccessibilityService :
                     screenH = screenH,
                     density = density,
                     allowGeometricFallback = false,
+                    remaining = intArrayOf(GoogleMusicNodeParser.MAX_TRAVERSAL_NODES),
                     depth = 0
                 )
             ) {
@@ -362,6 +361,7 @@ class GoogleMusicAccessibilityService :
                     screenH = screenH,
                     density = density,
                     allowGeometricFallback = true,
+                    remaining = intArrayOf(GoogleMusicNodeParser.MAX_TRAVERSAL_NODES),
                     depth = 0
                 )
             ) {
@@ -380,10 +380,13 @@ class GoogleMusicAccessibilityService :
         screenH: Int,
         density: Float,
         allowGeometricFallback: Boolean,
+        remaining: IntArray,
         depth: Int
     ): Boolean {
-        if (depth > GoogleMusicNodeParser.MAX_TRAVERSAL_DEPTH) return false
+        if (depth > GoogleMusicNodeParser.MAX_TRAVERSAL_DEPTH || remaining[0]-- <= 0) return false
         try {
+            val visible = node.isVisibleToUser
+            if (!visible && depth > 0) return false
             val viewId = node.viewIdResourceName.orEmpty()
             val text = node.text?.toString().orEmpty()
             val desc = node.contentDescription?.toString().orEmpty()
@@ -445,48 +448,47 @@ class GoogleMusicAccessibilityService :
                 }
             }
 
-            if (matchesExplicit || matchesGeometry) {
-                // Walk up to the nearest clickable parent (up to 2 parent levels)
-                var clickableTarget: AccessibilityNodeInfo? = node
-                var hop = 0
-                while (clickableTarget != null && !clickableTarget.isClickable && hop < 2) {
-                    clickableTarget = clickableTarget.parent
-                    hop++
-                }
-                val nodeToClick = clickableTarget ?: node
-                if (nodeToClick.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    return true
-                }
-                nodeToClick.getBoundsInScreen(scratchRect)
-                if (!scratchRect.isEmpty) {
-                    return dispatchCoordinateTap(
-                        scratchRect.exactCenterX(),
-                        scratchRect.exactCenterY()
-                    )
-                }
+            if (visible && (matchesExplicit || matchesGeometry) && clickTarget(node, scratchRect, 2)) {
+                return true
             }
 
+            if (depth == GoogleMusicNodeParser.MAX_TRAVERSAL_DEPTH) return false
             val count = node.childCount.coerceIn(0, 50)
             for (i in 0 until count) {
-                val child = node.getChild(i) ?: continue
-                if (findAndClickMusicNodeRecursive(
-                        node = child,
-                        targetViewId = targetViewId,
-                        targetLabel = targetLabel,
-                        scratchRect = scratchRect,
-                        screenW = screenW,
-                        screenH = screenH,
-                        density = density,
-                        allowGeometricFallback = allowGeometricFallback,
-                        depth = depth + 1
-                    )
-                ) {
-                    return true
+                if (remaining[0] <= 0) break
+                val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                child.useOwned {
+                    if (findAndClickMusicNodeRecursive(
+                            node = child,
+                            targetViewId = targetViewId,
+                            targetLabel = targetLabel,
+                            scratchRect = scratchRect,
+                            screenW = screenW,
+                            screenH = screenH,
+                            density = density,
+                            allowGeometricFallback = allowGeometricFallback,
+                            remaining = remaining,
+                            depth = depth + 1
+                        )
+                    ) {
+                        return true
+                    }
                 }
             }
         } catch (_: Exception) {
         }
         return false
+    }
+
+    private fun clickTarget(node: AccessibilityNodeInfo, rect: Rect, hops: Int): Boolean {
+        if (!node.isClickable && hops > 0) {
+            node.parent?.useOwned { parent ->
+                if (parent.isVisibleToUser) return clickTarget(parent, rect, hops - 1)
+            }
+        }
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        node.getBoundsInScreen(rect)
+        return !rect.isEmpty && dispatchCoordinateTap(rect.exactCenterX(), rect.exactCenterY())
     }
 
     private fun dispatchCoordinateTap(x: Float, y: Float): Boolean {
@@ -515,13 +517,14 @@ class GoogleMusicAccessibilityService :
         counter[0] += 1
 
         return try {
+            if (depth > 0 && !root.isVisibleToUser) return null
             root.getBoundsInScreen(scratchRect)
             val centerX = if (!scratchRect.isEmpty) scratchRect.centerX() else null
             val centerY = if (!scratchRect.isEmpty) scratchRect.centerY() else null
             val widthPx = if (!scratchRect.isEmpty) scratchRect.width() else null
             val heightPx = if (!scratchRect.isEmpty) scratchRect.height() else null
 
-            val childCount = root.childCount.coerceIn(0, 60)
+            val childCount = if (depth == GoogleMusicNodeParser.MAX_TRAVERSAL_DEPTH) 0 else root.childCount.coerceIn(0, 60)
             val children = ArrayList<ParsedNodeSnapshot>(childCount)
             for (i in 0 until childCount) {
                 if (counter[0] >= GoogleMusicNodeParser.MAX_TRAVERSAL_NODES) break
@@ -530,7 +533,7 @@ class GoogleMusicAccessibilityService :
                 } catch (_: Exception) {
                     null
                 } ?: continue
-                val childSnapshot = convertNodeTreeSafely(child, depth + 1, counter, scratchRect)
+                val childSnapshot = child.useOwned { convertNodeTreeSafely(it, depth + 1, counter, scratchRect) }
                 if (childSnapshot != null) {
                     children.add(childSnapshot)
                 }
@@ -562,22 +565,16 @@ class GoogleMusicAccessibilityService :
         }
     }
 
-    override fun dismissGoogleOverlayImmediately() {
-        try {
-            performGlobalAction(GLOBAL_ACTION_BACK)
-        } catch (_: Exception) {
-        }
+    override fun onSessionAccepted(sessionId: Long) {
+        dismissal.cancel()
+    }
 
-        serviceScope.launch {
-            delay(180L)
-            try {
-                val env = inspectWindowEnvironment()
-                if (env.isGoogleOverlayVisible) {
-                    performGlobalAction(GLOBAL_ACTION_BACK)
-                }
-            } catch (_: Exception) {
-            }
-        }
+    override fun dismissGoogleOverlayImmediately() {
+        dismissGoogleOverlay(InterceptionStateMachine.sharedInstance.sessionState.value.sessionId)
+    }
+
+    internal fun dismissGoogleOverlay(sessionId: Long) {
+        dismissal.dismiss(sessionId)
     }
 
     override fun syncQuickSettingsTileState() {
@@ -596,10 +593,12 @@ class GoogleMusicAccessibilityService :
     }
 
     override fun onInterrupt() {
+        dismissal.cancel()
         CircleToSearchInternalAudioEngine.sharedInstance.cancelActivePipeline("AccessibilityService interrupted")
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        dismissal.cancel()
         if (activeInstance == this) {
             activeInstance = null
         }
@@ -610,6 +609,7 @@ class GoogleMusicAccessibilityService :
     }
 
     override fun onDestroy() {
+        dismissal.cancel()
         if (activeInstance == this) {
             activeInstance = null
         }

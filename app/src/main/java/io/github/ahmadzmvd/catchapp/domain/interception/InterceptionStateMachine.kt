@@ -44,7 +44,8 @@ class InterceptionStateMachine(
             sourceAppPackage: String?
         )
 
-        fun onDismissGoogleOverlayRequested()
+        fun onDismissGoogleOverlayRequested() {}
+        fun onDismissGoogleOverlayRequested(sessionId: Long) = onDismissGoogleOverlayRequested()
 
         fun onRecognitionFailedOrTimedOut(
             reason: String,
@@ -239,7 +240,7 @@ class InterceptionStateMachine(
             triggerMode = modeToReport,
             sourceAppPackage = sourcePkg
         )
-        listener?.onDismissGoogleOverlayRequested()
+        listener?.onDismissGoogleOverlayRequested(sessionId)
         listener?.onSessionResetToIdle()
         return true
     }
@@ -266,7 +267,7 @@ class InterceptionStateMachine(
             )
         }
 
-        listener?.onDismissGoogleOverlayRequested()
+        listener?.onDismissGoogleOverlayRequested(sessionId)
         listener?.onRecognitionFailedOrTimedOut(reason = reason, wasExplicitFailure = false)
         listener?.onSessionResetToIdle()
     }
@@ -362,6 +363,26 @@ class InterceptionStateMachine(
         }
     }
 
+    /** The event stream may record diagnostics but must never drive the polling pipeline. */
+    internal fun recordTreeSnapshot(
+        sessionId: Long,
+        root: ParsedNodeSnapshot,
+        summary: String = "QSB WINDOW"
+    ) {
+        if (root.packageName != GoogleMusicNodeParser.GOOGLE_QSB_PACKAGE) return
+        val (nodeCount, json) = GoogleMusicNodeParser.serializeTreeToJson(root)
+        val record = TreeSnapshotRecord(clock(), root.packageName, summary, nodeCount, json)
+        synchronized(stateLock) {
+            val current = _sessionState.value
+            if (!current.isActiveWindow || current.sessionId != sessionId) return
+            _treeSnapshots.value = (listOf(record) + _treeSnapshots.value).take(15)
+        }
+    }
+
+    internal fun clearTreeSnapshots() {
+        synchronized(stateLock) { _treeSnapshots.value = emptyList() }
+    }
+
     fun onAccessibilityTreeSnapshot(
         rootSnapshot: ParsedNodeSnapshot?,
         recordTreeSnapshot: Boolean = false,
@@ -401,7 +422,6 @@ class InterceptionStateMachine(
         )
 
         if (recordTreeSnapshot) {
-            val (nodeCount, json) = GoogleMusicNodeParser.serializeTreeToJson(rootSnapshot)
             val summary = when (outcome) {
                 is NodeParseOutcome.SongMatched ->
                     "MATCHED: ${outcome.candidate.songTitle} (${outcome.candidate.artistName})"
@@ -412,14 +432,7 @@ class InterceptionStateMachine(
                 is NodeParseOutcome.TransientListeningOrEmpty ->
                     "LISTENING / TRANSIENT"
             }
-            val record = TreeSnapshotRecord(
-                timestampEpochMillis = now,
-                packageName = rootSnapshot.packageName ?: GoogleMusicNodeParser.GOOGLE_QSB_PACKAGE,
-                outcomeSummary = summary,
-                nodeCount = nodeCount,
-                serializedTreeJson = json
-            )
-            _treeSnapshots.value = (listOf(record) + _treeSnapshots.value).take(15)
+            recordTreeSnapshot(currentSnapshot.sessionId, rootSnapshot, summary)
         }
 
         when (outcome) {
@@ -550,7 +563,7 @@ class InterceptionStateMachine(
             triggerMode = modeToReport,
             sourceAppPackage = sourcePkg
         )
-        listener?.onDismissGoogleOverlayRequested()
+        listener?.onDismissGoogleOverlayRequested(expectedSessionId)
         listener?.onSessionResetToIdle()
     }
 
@@ -579,7 +592,7 @@ class InterceptionStateMachine(
         }
 
         if (timedOut) {
-            listener?.onDismissGoogleOverlayRequested()
+            listener?.onDismissGoogleOverlayRequested(expectedSessionId)
             listener?.onRecognitionFailedOrTimedOut(
                 reason = timeoutReason,
                 wasExplicitFailure = false

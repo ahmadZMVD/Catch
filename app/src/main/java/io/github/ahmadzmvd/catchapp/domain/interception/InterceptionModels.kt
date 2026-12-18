@@ -127,6 +127,16 @@ data class ScreenWindowEnvironment(
             it.packageName == GoogleMusicNodeParser.GOOGLE_QSB_PACKAGE && it.rootSnapshot != null
         }
 
+    /** A background QSB tree must never authorize a global Back. */
+    val foregroundGoogleOverlay: ParsedNodeSnapshot?
+        get() {
+            val owners = windows.filter { it.isActive || it.isFocused }
+            if (owners.any { it.packageName != GoogleMusicNodeParser.GOOGLE_QSB_PACKAGE }) return null
+            return (owners.firstOrNull { it.isActive && it.isFocused }
+                ?: owners.firstOrNull { it.isActive }
+                ?: owners.firstOrNull())?.rootSnapshot
+        }
+
     /**
      * Exact center `(x, y)` of the `TYPE_NAVIGATION_BAR` window if present, or dynamically computed
      * from the current screen bounds and density via [PlatformCompat.computeNavigationHandleCenter].

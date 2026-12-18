@@ -79,7 +79,7 @@ class CatchApplication : Application(), Configuration.Provider {
         private set
 
     @Volatile
-    var isTreeDebuggerEnabledCached: Boolean = true
+    var isTreeDebuggerEnabledCached: Boolean = false
         private set
 
     override fun onCreate() {
@@ -90,6 +90,7 @@ class CatchApplication : Application(), Configuration.Provider {
             preferencesRepository.preferencesFlow.collectLatest { prefs ->
                 mergeDuplicateCapturesCached = prefs.mergeDuplicateCaptures
                 isTreeDebuggerEnabledCached = prefs.treeDebuggerEnabled
+                if (!prefs.treeDebuggerEnabled) InterceptionStateMachine.sharedInstance.clearTreeSnapshots()
             }
         }
 
@@ -135,8 +136,8 @@ class CatchApplication : Application(), Configuration.Provider {
                 }
             }
 
-            override fun onDismissGoogleOverlayRequested() {
-                GoogleMusicAccessibilityService.activeInstance?.dismissGoogleOverlayImmediately()
+            override fun onDismissGoogleOverlayRequested(sessionId: Long) {
+                GoogleMusicAccessibilityService.activeInstance?.dismissGoogleOverlay(sessionId)
             }
 
             override fun onRecognitionFailedOrTimedOut(

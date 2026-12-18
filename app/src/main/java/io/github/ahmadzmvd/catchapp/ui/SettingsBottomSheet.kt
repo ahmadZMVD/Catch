@@ -909,7 +909,7 @@ fun SettingsBottomSheet(
                                 color = tokens.textPrimary
                             )
                             Text(
-                                text = "Records anonymized Google QSB AccessibilityNodeInfo structure during song capture.",
+                                text = "Optional. Keep up to 15 Google app screen snapshots in memory during capture. They may include visible text and song details.",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
                                 color = tokens.textSecondary
                             )

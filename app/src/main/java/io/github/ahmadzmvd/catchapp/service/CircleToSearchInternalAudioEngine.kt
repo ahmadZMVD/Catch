@@ -62,6 +62,7 @@ class CircleToSearchInternalAudioEngine(
             fallbackTapX: Int?,
             fallbackTapY: Int?
         ): Boolean
+        fun onSessionAccepted(sessionId: Long) {}
         fun dismissGoogleOverlayImmediately()
         fun syncQuickSettingsTileState() {}
     }
@@ -127,6 +128,7 @@ class CircleToSearchInternalAudioEngine(
             enableInternalWatchdog = false
         ) ?: return false
 
+        (platformBridge ?: GoogleMusicAccessibilityService.activeInstance)?.onSessionAccepted(sessionId)
         synchronized(jobLock) {
             activeHandshakeJob?.cancel()
             activeHandshakeJob = engineScope.launch {

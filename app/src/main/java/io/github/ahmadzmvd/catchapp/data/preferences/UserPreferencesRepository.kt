@@ -35,7 +35,7 @@ enum class AppThemeMode(val storageKey: String, val displayLabel: String) {
 data class UserPreferencesState(
     val themeMode: AppThemeMode = AppThemeMode.LIGHT_BONE,
     val mergeDuplicateCaptures: Boolean = false,
-    val treeDebuggerEnabled: Boolean = true,
+    val treeDebuggerEnabled: Boolean = false,
     val activeWindowTimeoutSeconds: Int = 18,
     val isTileAddedToQuickSettings: Boolean = false,
     val hasVisitedAccessibilitySettings: Boolean = false,
@@ -79,7 +79,7 @@ class UserPreferencesRepository(private val dataStore: DataStore<Preferences>) {
             UserPreferencesState(
                 themeMode = AppThemeMode.fromKey(prefs[Keys.THEME_MODE]),
                 mergeDuplicateCaptures = prefs[Keys.MERGE_DUPLICATES] ?: false,
-                treeDebuggerEnabled = prefs[Keys.TREE_DEBUGGER_ENABLED] ?: true,
+                treeDebuggerEnabled = prefs[Keys.TREE_DEBUGGER_ENABLED] ?: false,
                 activeWindowTimeoutSeconds = (prefs[Keys.TIMEOUT_SECONDS] ?: 18).coerceIn(8, 30),
                 isTileAddedToQuickSettings = prefs[Keys.TILE_ADDED] ?: false,
                 hasVisitedAccessibilitySettings = prefs[Keys.VISITED_ACCESSIBILITY] ?: false,
