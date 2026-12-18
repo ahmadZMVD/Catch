@@ -1,154 +1,99 @@
-name: Release Multi-ABI APKs
+name: Release Catch
 
 on:
   push:
     tags:
       - 'v*.*.*'
-      - 'v*'
-    branches:
-      - main
-      - master
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag name (e.g. v1.0.1)'
-        required: false
-        default: 'v1.0.1'
+        description: Select an existing tag as the workflow ref and repeat it here
+        required: true
+        type: string
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
-    name: Build & Publish GitHub Release
     runs-on: ubuntu-24.04
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      - name: Set up Android SDK
+          persist-credentials: false
+      - name: Check the existing tag, selected commit and app version
+        env:
+          REQUESTED_TAG: ${{ inputs.tag_name }}
         run: |
-          if [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "${ANDROID_SDK_ROOT}" ]; then
-            SDK_DIR="${ANDROID_SDK_ROOT}"
-          elif [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}" ]; then
-            SDK_DIR="${ANDROID_HOME}"
-          elif [ -d "/usr/local/lib/android/sdk" ]; then
-            SDK_DIR="/usr/local/lib/android/sdk"
-          else
-            SDK_DIR="$HOME/android-sdk"
+          test "$GITHUB_REF_TYPE" = tag
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$REQUESTED_TAG" = "$GITHUB_REF_NAME"
           fi
-          mkdir -p "$SDK_DIR/licenses"
-          printf "\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_DIR/licenses/android-sdk-license"
-          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n504667f4c0de7af1a06de9f4b1727b84351f2910\n" > "$SDK_DIR/licenses/android-sdk-preview-license"
-          printf "\n859f317696f67ef3d7f30a50a5560e7834b43903\n" > "$SDK_DIR/licenses/android-sdk-arm-dbt-license"
-          SDKMANAGER=""
-          for candidate in \
-            "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" \
-            "$SDK_DIR/cmdline-tools/bin/sdkmanager" \
-            $(find "$SDK_DIR/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | head -n 1); do
-            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-              SDKMANAGER="$candidate"
-              break
-            fi
-          done
-          if [ -z "$SDKMANAGER" ]; then
-            CMDLINE_ZIP="/tmp/commandlinetools.zip"
-            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$CMDLINE_ZIP"
-            mkdir -p "$SDK_DIR/cmdline-tools"
-            unzip -q -o "$CMDLINE_ZIP" -d "$SDK_DIR/cmdline-tools"
-            rm -rf "$SDK_DIR/cmdline-tools/latest"
-            mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
-            rm -f "$CMDLINE_ZIP"
-            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
-          fi
-          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "build-tools;36.0.0" "platforms;android-36" "platforms;android-36.1"
-          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-
-      - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v5
+          python scripts/verify_release.py --tag "$GITHUB_REF_NAME" --check-tag-only
+      - uses: actions/setup-java@v5
         with:
-          gradle-version: '9.3.1'
-
-      - name: Prepare signing keystore
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0"
+      - name: Install native validators
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.9
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          python -m pip install fdroidserver==2.4.6
+      - name: Verify wrapper builds, Android and Worker tests, negative signing and static audit
+        run: python scripts/verify_phase3.py
+      - name: Save diagnostics on verification failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase3-diagnostics
+          retention-days: 7
+          path: |
+            artifacts/phase3_logs/
+            app/build/test-results/testDebugUnitTest/
+      - name: Sign and collect five APKs
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
-          fi
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-            else
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
-          fi
-
-      - name: Run unit and Robolectric tests
-        run: gradle :app:testDebugUnitTest --no-daemon
-
-      - name: Assemble multi-ABI Release APKs
-        env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle :app:assembleRelease --no-daemon
-
-      - name: Stage multi-ABI Release APKs and SHA-256 checksums
-        id: stage
-        env:
-          INPUT_TAG: ${{ inputs.tag_name }}
         run: |
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            VERSION_TAG="${GITHUB_REF_NAME}"
-          elif [ -n "${INPUT_TAG}" ]; then
-            VERSION_TAG="${INPUT_TAG}"
-          else
-            VERSION_TAG="v1.0.1"
-          fi
-          echo "version_tag=${VERSION_TAG}" >> "$GITHUB_OUTPUT"
-          mkdir -p dist
-          for abi in arm64-v8a armeabi-v7a x86_64 x86 universal; do
-            src_apk=$(find app/build/outputs/apk/release -maxdepth 1 -name "*${abi}*.apk" | head -n 1)
-            if [ -z "$src_apk" ]; then
-              echo "Missing release APK for ABI: ${abi}"
-              exit 1
-            fi
-            cp "$src_apk" "dist/Catch-${VERSION_TAG}-${abi}.apk"
-          done
-          (cd dist && sha256sum Catch-*.apk > SHA256SUMS.txt)
-          ls -lh dist/
-          cat dist/SHA256SUMS.txt
-
-      - name: Publish GitHub Release
+          : "${KEYSTORE_BASE64:?Missing keystore}" "${STORE_PASSWORD:?Missing store password}"
+          : "${KEY_ALIAS:?Missing alias}" "${KEY_PASSWORD:?Missing key password}"
+          umask 077
+          export KEYSTORE_PATH="$RUNNER_TEMP/catch-release.jks"
+          trap 'rm -f -- "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          ./gradlew :app:collectReleaseApks --no-daemon --no-build-cache --no-configuration-cache
+      - name: Remove temporary signing material
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/catch-release.jks"
+      - name: Verify signatures, certificate, manifest, DEX, dependencies, ABIs and checksums
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION_TAG: ${{ steps.stage.outputs.version_tag }}
+          CATCH_CERT_SHA256: ${{ vars.CATCH_CERT_SHA256 }}
         run: |
-          if gh release view "$VERSION_TAG" >/dev/null 2>&1; then
-            gh release upload "$VERSION_TAG" dist/Catch-*.apk dist/SHA256SUMS.txt --clobber
-          else
-            gh release create "$VERSION_TAG" dist/Catch-*.apk dist/SHA256SUMS.txt \
-              --title "Catch $VERSION_TAG" \
-              --generate-notes \
-              --target "${GITHUB_SHA}"
-          fi
+          python scripts/verify_release.py --tag "$GITHUB_REF_NAME"
+          (cd dist && sha256sum --strict --check SHA256SUMS.txt)
+      - name: Attest verified APKs and checksums
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/Catch-*.apk
+            dist/SHA256SUMS.txt
+      - name: Publish verified artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Catch $GITHUB_REF_NAME" --generate-notes dist/Catch-*.apk dist/SHA256SUMS.txt

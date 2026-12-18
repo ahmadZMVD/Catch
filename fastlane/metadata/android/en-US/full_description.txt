@@ -1,0 +1,7 @@
+Start a song search from a Quick Settings tile or from Catch. Recognition depends on the Google app and a compatible device. Google handles recognition under its own terms. Catch does not request microphone access.
+
+Accessibility access lets Catch interact with the Google search interface and read the result during a search you start. It can read screen content and perform actions. Review the disclosure before enabling the service. You can turn it off in Android Settings.
+
+Catch keeps song history and preferences on your device. Export a copy to a location you choose. For tracks you have permission to save, compatible Android versions can also save audio to the shared Music collection. Other apps with media access may read these files, which can remain after uninstall.
+
+Network and connection-state access support metadata lookup, audio retrieval and optional delivery through a configured relay to Telegram. These features send requests to external services. The relay can receive track details and audio for delivery. Pairing secrets are stored encrypted on the device. Notifications and vibration provide feedback. Android may offer a battery optimization exception for background work. You can decline it.

@@ -1,0 +1,69 @@
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -5,25 +5,6 @@
+   alias(libs.plugins.android.application)
+   alias(libs.plugins.kotlin.compose)
+   alias(libs.plugins.google.devtools.ksp)
+-}
+-
+-// Production signing. The isolated F-Droid checkout patches this block only.
+-val productionKey = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+-  ?.let { rootProject.file(it) } ?: rootProject.file("my-upload-key.jks")
+-val signingReady = productionKey.isFile &&
+-  listOf("STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD").all { !System.getenv(it).isNullOrBlank() }
+-val verifyReleaseSigningSecrets = tasks.register("verifyReleaseSigningSecrets") {
+-  val ready = signingReady
+-  doLast {
+-    if (!ready) throw GradleException(
+-      "Production release signing requires KEYSTORE_PATH/my-upload-key.jks, STORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD. Debug keystore fallback is forbidden."
+-    )
+-  }
+-}
+-tasks.configureEach {
+-  if (name.contains("Release") && name != "verifyReleaseSigningSecrets" &&
+-    listOf("preReleaseBuild", "package", "sign", "validateSigning", "bundle", "assemble", "collect").any { name.startsWith(it) }
+-  ) dependsOn(verifyReleaseSigningSecrets)
+ }
+
+ android {
+@@ -40,15 +21,6 @@
+     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+   }
+
+-  splits {
+-    abi {
+-      isEnable = true
+-      reset()
+-      include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+-      isUniversalApk = true
+-    }
+-  }
+-
+   packaging {
+     jniLibs {
+       useLegacyPackaging = true
+@@ -58,24 +30,11 @@
+     }
+   }
+
+-  signingConfigs {
+-    create("release") {
+-      enableV1Signing = false
+-      enableV2Signing = true
+-      enableV3Signing = true
+-      storeFile = productionKey
+-      storePassword = System.getenv("STORE_PASSWORD")
+-      keyAlias = System.getenv("KEY_ALIAS")
+-      keyPassword = System.getenv("KEY_PASSWORD")
+-    }
+-  }
+-
+   buildTypes {
+     release {
+       isCrunchPngs = true
+       isMinifyEnabled = true
+       isShrinkResources = true
+       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+-      signingConfig = signingConfigs.getByName("release")
+     }
+   }

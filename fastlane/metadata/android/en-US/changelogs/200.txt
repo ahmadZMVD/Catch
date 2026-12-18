@@ -1,0 +1,1 @@
+Catch 2.0.0 adds device-specific setup guidance, local audio saving on compatible devices and updated background delivery handling. After upgrading, check Accessibility and add the Quick Settings tile again if Android removed it.

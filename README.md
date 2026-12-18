@@ -83,7 +83,7 @@ sequenceDiagram
     Tile->>A11y: requestStartFromTile() (Zero Activity launch)
     A11y->>A11y: Stage 1: Collapse QS Shade (GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
     A11y->>A11y: Stage 2: Poll getWindows() until Notification Shade is gone + 380ms settle
-    A11y->>CTS: Stage 3: Invoke Contextual Search (Binder Omni / Nav Handle Long-Press)
+    A11y->>CTS: Stage 3: Invoke Contextual Search (navigation handle long press)
     A11y->>CTS: Stage 4: Locate & click Music Search button (Resource ID -> Text -> Bounds)
     CTS-->>A11y: Stage 5: Enforce 3,200ms audio listening grace window + 250ms title debounce
     A11y->>CTS: Stage 6: Dispatch GLOBAL_ACTION_BACK to dismiss overlay immediately
@@ -96,9 +96,9 @@ sequenceDiagram
 
 | Android Version | API Level | Shade Collapse Mechanism | Contextual Search Invocation |
 | :--- | :--- | :--- | :--- |
-| **Android 14 – 16** | API 34 – 36 | `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE` (`15`) | 4-arg `showSessionFromSession` -> Nav Handle Long-Press (`950ms`) |
-| **Android 12 – 13** | API 31 – 33 | `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE` (`15`) | 3-arg `showSessionFromSession` -> Nav Handle Long-Press (`950ms`) |
-| **Android 9 – 11** | API 28 – 30 | `Intent.ACTION_CLOSE_SYSTEM_DIALOGS` | 3-arg `showSessionFromSession` -> `com.google.android.googlequicksearchbox.MUSIC_SEARCH` |
+| **Android 14 – 16** | API 34 – 36 | `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE` (`15`) | Nav Handle Long-Press (`950ms`) |
+| **Android 12 – 13** | API 31 – 33 | `GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE` (`15`) | Nav Handle Long-Press (`950ms`) |
+| **Android 9 – 11** | API 28 – 30 | `Intent.ACTION_CLOSE_SYSTEM_DIALOGS` | `com.google.android.googlequicksearchbox.MUSIC_SEARCH` |
 
 ### Download APK by Device Architecture
 
@@ -115,11 +115,12 @@ sequenceDiagram
 ## Setup Guide (Android 9 – 16)
 
 1. **Add the Quick Settings Tile**: Open **Catch** and tap **Add Tile** in the setup card (or pull down your Quick Settings panel, tap the Edit pencil icon, and drag **Catch** into your active tiles).
-2. **Unlock Restricted Settings on Android 13+ (if sideloaded)**:
-   - **Step 2A**: Tap **1. Open Accessibility List**, tap **Catch**, and when Android shows the *"App was denied access"* dialog, tap **Close** (this unlocks the 3-dot menu in App Info).
-   - **Step 2B**: Return to Catch, tap **2. Open App Info**, tap the **3-dot menu (`⋮`)** in the top-right corner, and tap **Allow restricted settings** (on Xiaomi HyperOS, scroll to the bottom of App Info and enable *Allow restricted settings*; on Samsung One UI, ensure *Settings -> Security and privacy -> Auto Blocker* is off if restricted settings remains grayed out).
-   - **Step 2C**: Tap **3. Enable Catch in Accessibility** and switch **Catch** to **ON**.
-3. **Unrestricted Background Battery**: Tap **Unrestrict** in Step 4 of the setup card so your device OEM power manager does not suspend the Quick Settings tile or Accessibility service in the background.
+2. Enable the Google app. Review how Catch uses Accessibility to read Google results and perform taps and Back during capture. Enable the service in Android Settings only if you agree.
+3. If Android blocks access, open restriction help in Catch. Review the confirmation in App Info if offered. See [OEM instructions](docs/OEM_ANDROID_15_16.md). Background activity changes are optional.
+4. Tap a song to search in the browser or hold it for its actions. The arrow opens Telegram and device saving. Open the running ring to cancel one destination or start the other. Only save music you have permission to download.
+5. Android 10 and later publish to `Music/Catch/`. Android 9 saves in app-specific external Music storage, which is removed on uninstall. **Saved** requires a verified file. **Marked** preserves manual and historical marks. Browser searches and Telegram delivery never create a local mark.
+
+See the [release and recovery runbook](docs/PLAY_PROTECT_AND_RELEASE_RUNBOOK.md).
 
 ---
 
@@ -127,7 +128,7 @@ sequenceDiagram
 
 ### Prerequisites
 - JDK 21 (Temurin recommended)
-- Android SDK Platform 36 (`compileSdk 36`, `minSdk 28`)
+- Android SDK Platforms 36 and 36.1 (`compileSdk 36.1`, `minSdk 28`)
 
 ### Build Commands
 

@@ -1,0 +1,28 @@
+AntiFeatures:
+  - NonFreeDep
+  - NonFreeNet
+Categories:
+  - Multimedia
+License: MIT
+SourceCode: https://github.com/ahmadZMVD/Catch
+IssueTracker: https://github.com/ahmadZMVD/Catch/issues
+
+AutoName: Catch
+
+RepoType: git
+Repo: https://github.com/ahmadZMVD/Catch.git
+
+Builds:
+  - versionName: 2.0.0
+    versionCode: 200
+    commit: v2.0.0
+    subdir: app
+    patch:
+      - unsigned.patch
+    gradle:
+      - yes
+
+AutoUpdateMode: None
+UpdateCheckMode: Tags
+CurrentVersion: 2.0.0
+CurrentVersionCode: 200

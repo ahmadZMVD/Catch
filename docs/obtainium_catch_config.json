@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 2,
+  "exportedAt": "2026-12-18T00:00:00Z",
+  "appVersion": "1.7.6",
+  "apps": [
+    {
+      "id": "io.github.ahmadzmvd.catchapp",
+      "url": "https://github.com/ahmadZMVD/Catch",
+      "author": "ahmadZMVD",
+      "name": "Catch",
+      "installedVersion": null,
+      "latestVersion": "Unknown",
+      "apkUrls": "[]",
+      "otherAssetUrls": "[]",
+      "preferredApkIndex": -1,
+      "additionalSettings": "{\"includePrereleases\":false,\"includeDrafts\":false,\"trackOnly\":false,\"autoApkFilterByArch\":true,\"invertAPKFilter\":false,\"apkFilterRegEx\":\"^Catch-v[0-9]+\\\\.[0-9]+\\\\.[0-9]+-(arm64-v8a|armeabi-v7a|x86_64|x86|universal)\\\\.apk$\"}",
+      "lastUpdateCheck": null,
+      "pinned": false,
+      "disabled": false,
+      "categories": [],
+      "releaseDate": null,
+      "changeLog": null,
+      "releaseUrl": null,
+      "overrideSource": null,
+      "allowIdChange": false,
+      "pendingRepoRenameUrl": null,
+      "apkSizeBytes": null,
+      "latestVersionChangedAt": null,
+      "consecutiveFailedChecks": 0,
+      "isArchived": null,
+      "newerReleasesFilteredOut": null,
+      "updateHealthEnabled": true,
+      "updateHealthDismissedVersion": null,
+      "skippedVersion": null
+    }
+  ],
+  "settings": null
+}
