@@ -1,0 +1,68 @@
+{
+  "system": [
+    {
+      "fix_commit": "1c7ae8b",
+      "baseline_location": "GoogleMusicAccessibilityService.kt:117",
+      "root_cause": "Borrowed and owned handles mixed",
+      "reproduction": "successfulClickReleasesDuplicateActiveRootChildParentAndRejectedPackage",
+      "status": "fixed"
+    },
+    {
+      "fix_commit": "1c7ae8b",
+      "baseline_location": "GoogleMusicAccessibilityService.kt:96",
+      "root_cause": "Bridge guard suppressed live opt-in records",
+      "reproduction": "liveBridgeRecordsExactlyOneForegroundTreePerEventWithoutTriggeringRecognition",
+      "status": "fixed"
+    },
+    {
+      "fix_commit": "1c7ae8b",
+      "baseline_location": "GoogleMusicAccessibilityService.kt:565",
+      "root_cause": "Delayed Back outlived the foreground session",
+      "reproduction": "closingAfterCaptureCancelsBackEvenWhenGoogleReappearsBeforeSettling",
+      "status": "fixed"
+    },
+    {
+      "fix_commit": "1c7ae8b",
+      "baseline_location": "GoogleMusicNodeParser.kt:423",
+      "root_cause": "Invisible non-root groups supplied stale songs",
+      "reproduction": "hiddenGroupCannotSupplyStaleSongButInvisibleOuterContainerCanHaveVisibleChildren",
+      "status": "fixed"
+    },
+    {
+      "fix_commit": "1c7ae8b",
+      "baseline_location": "CatchViewModel.kt:123",
+      "root_cause": "Synchronous initial system health reads",
+      "reproduction": "constructionDoesNotQueryAndroidSettings",
+      "status": "fixed"
+    },
+    {
+      "fix_commit": "b608044",
+      "baseline_location": "SystemPermissionHelper.kt:132",
+      "root_cause": "Disabled app counted as installed",
+      "reproduction": "disabledGoogleAppCannotProvideCapture",
+      "status": "fixed"
+    },
+    {
+      "fix_commit": "4c70096",
+      "baseline_location": "AudioAcquisitionEngine.kt:194",
+      "root_cause": "Canonical cache failure allowed transfer",
+      "reproduction": "TC-P2-20",
+      "status": "fixed"
+    },
+    {
+      "fix_commit": "4c70096",
+      "baseline_location": "CatchViewModel.kt:447",
+      "root_cause": "First terminal result masked active job",
+      "reproduction": "TC-P2-39",
+      "status": "fixed"
+    },
+    {
+      "fix_commit": "4c70096",
+      "baseline_location": "TelegramDeliveryWorker.kt:108",
+      "root_cause": "Telegram wrote local fields",
+      "reproduction": "TC-P2-22",
+      "status": "fixed"
+    }
+  ],
+  "ui": []
+}

@@ -133,8 +133,13 @@ See the [release and recovery runbook](docs/PLAY_PROTECT_AND_RELEASE_RUNBOOK.md)
 ### Build Commands
 
 ```bash
-# Run unit, fuzz, and Robolectric architectural tests
-./gradlew testDebugUnitTest
+# Run all gates, including runtime dependency resolution before Matrix A
+python scripts/verify_phase3.py
+
+# For a narrower Android run, prepare the A6 input first
+mkdir -p artifacts/phase3_logs
+./gradlew :app:dependencies --configuration releaseRuntimeClasspath > artifacts/phase3_logs/runtime_dependencies.log
+./gradlew :app:testDebugUnitTest
 
 # Assemble all ABI-split + universal Release APKs and generate SHA256SUMS.txt
 ./gradlew assembleRelease collectReleaseApks
