@@ -103,7 +103,7 @@ jobs:
         run: python scripts/verify_phase3.py
       - name: Save diagnostics on verification failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: phase3-diagnostics
           retention-days: 7
