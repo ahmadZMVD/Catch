@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "endpoints": {
+    "health": {
+      "method": "GET",
+      "path": "/health",
+      "cases": {
+        "OK": {
+          "status": 200,
+          "response": {
+            "ok": true,
+            "service": "catch-telegram-relay",
+            "d1": "ok",
+            "version": "2.0.0"
+          }
+        }
+      }
+    },
+    "pair_init": {
+      "method": "POST",
+      "path": "/api/pair/init",
+      "request_headers": {
+        "Content-Type": "application/json"
+      },
+      "cases": {
+        "CREATED": {
+          "request": {
+            "nonce_hash": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "poll_secret_hash": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          },
+          "status": 201,
+          "response": {
+            "ok": true,
+            "expires_in_sec": 300
+          }
+        }
+      }
+    },
+    "pair_poll": {
+      "method": "GET",
+      "path": "/api/pair/poll",
+      "query_params": [
+        "nonce",
+        "secret"
+      ],
+      "cases": {
+        "PENDING": {
+          "status": 202,
+          "response": {
+            "status": "PENDING"
+          }
+        },
+        "PAIRED": {
+          "status": 200,
+          "response": {
+            "status": "PAIRED",
+            "device_token": "dev_tok_0123456789abcdef0123456789abcdef"
+          }
+        },
+        "EXPIRED": {
+          "status": 410,
+          "response": {
+            "status": "EXPIRED",
+            "error_code": "EXPIRED",
+            "message": "Pairing session expired or already consumed"
+          }
+        },
+        "INVALID_SECRET": {
+          "status": 401,
+          "response": {
+            "error_code": "INVALID_SECRET",
+            "message": "Invalid pairing nonce or poll secret"
+          }
+        }
+      }
+    },
+    "deliver_check": {
+      "method": "POST",
+      "path": "/api/deliver-check",
+      "request_headers": {
+        "Authorization": "Bearer dev_tok_0123456789abcdef0123456789abcdef",
+        "Content-Type": "application/json"
+      },
+      "sample_request": {
+        "track_key": "1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff",
+        "idempotency_key": "01234567:42:1765929600",
+        "title": "Midnight City",
+        "performer": "M83",
+        "duration_sec": 244
+      },
+      "cases": {
+        "HIT": {
+          "status": 200,
+          "response": {
+            "status": "DELIVERED",
+            "cache_hit": true,
+            "deduped": false,
+            "message_id": 1001,
+            "file_id": "CQACAgIAAxkBAAIBZ2aBcDeFgHiJkLmNoPqRsTuVwXyZ"
+          }
+        },
+        "DEDUPED": {
+          "status": 200,
+          "response": {
+            "status": "DELIVERED",
+            "cache_hit": false,
+            "deduped": true,
+            "message_id": 1001
+          }
+        },
+        "MISS": {
+          "status": 200,
+          "response": {
+            "status": "MISS"
+          }
+        },
+        "UNAUTHORIZED": {
+          "status": 401,
+          "response": {
+            "error_code": "UNAUTHORIZED",
+            "message": "Missing or invalid device token"
+          }
+        },
+        "BOT_BLOCKED": {
+          "status": 403,
+          "response": {
+            "error_code": "BOT_BLOCKED",
+            "message": "Bot was blocked by the user"
+          }
+        },
+        "RATE_LIMITED": {
+          "status": 429,
+          "response_headers": {
+            "Retry-After": "12"
+          },
+          "response": {
+            "error_code": "RATE_LIMITED",
+            "retry_after": 12,
+            "message": "Too Many Requests"
+          }
+        }
+      }
+    },
+    "deliver_upload": {
+      "method": "POST",
+      "path": "/api/deliver-upload",
+      "request_headers": {
+        "Authorization": "Bearer dev_tok_0123456789abcdef0123456789abcdef",
+        "Content-Type": "multipart/form-data; boundary=----CatchBoundary",
+        "X-Track-Key": "1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff",
+        "X-Idempotency-Key": "01234567:42:1765929600",
+        "X-Track-Title": "Midnight%20City",
+        "X-Track-Performer": "M83",
+        "X-Track-Duration": "244",
+        "X-Has-Thumbnail": "true"
+      },
+      "multipart_parts": [
+        "audio",
+        "thumb"
+      ],
+      "cases": {
+        "DELIVERED": {
+          "status": 200,
+          "response": {
+            "status": "DELIVERED",
+            "cache_hit": false,
+            "deduped": false,
+            "file_id": "CQACAgIAAxkBAAIBZ2aBcDeFgHiJkLmNoPqRsTuVwXyZ",
+            "message_id": 1002
+          }
+        },
+        "DEDUPED": {
+          "status": 200,
+          "response": {
+            "status": "DELIVERED",
+            "cache_hit": false,
+            "deduped": true,
+            "message_id": 1002
+          }
+        },
+        "PAYLOAD_TOO_LARGE": {
+          "status": 413,
+          "response": {
+            "error_code": "PAYLOAD_TOO_LARGE",
+            "max_upload_bytes": 50331648,
+            "message": "Upload exceeds MAX_UPLOAD_BYTES limit"
+          }
+        },
+        "BOT_BLOCKED": {
+          "status": 403,
+          "response": {
+            "error_code": "BOT_BLOCKED",
+            "message": "Bot was blocked by the user"
+          }
+        },
+        "RATE_LIMITED": {
+          "status": 429,
+          "response_headers": {
+            "Retry-After": "15"
+          },
+          "response": {
+            "error_code": "RATE_LIMITED",
+            "retry_after": 15,
+            "message": "Too Many Requests"
+          }
+        }
+      }
+    }
+  }
+}

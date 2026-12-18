@@ -1,0 +1,13 @@
+# BotFather Setup for Catch Telegram Relay Bot
+# Send each command below to @BotFather in Telegram, then paste the corresponding block.
+
+# 1. /setcommands
+status - Check connected Catch device status
+unlink - Disconnect your linked Catch device
+help - Show pairing and troubleshooting instructions
+
+# 2. /setdescription
+Catch delivers matched songs from your phone directly to this Telegram chat. Tap "Connect Telegram Bot" in Catch and press Start to pair securely.
+
+# 3. /setabouttext
+Official companion bot for Catch music recognition. Pairs privately with your Catch Android app via a replay-proof link.
