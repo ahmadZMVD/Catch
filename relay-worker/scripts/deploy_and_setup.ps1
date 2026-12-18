@@ -132,7 +132,7 @@ try {
         url = $WebhookTarget
         secret_token = $WebhookSecret
         allowed_updates = @("message")
-        drop_pending_updates = $false
+        drop_pending_updates = $true
     } | ConvertTo-Json -Compress
 
     try {

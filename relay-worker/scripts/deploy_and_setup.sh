@@ -97,7 +97,7 @@ npx wrangler deploy
 
 echo "[7/7] Registering Telegram webhook and verifying /health..."
 WEBHOOK_TARGET="${WORKER_URL}/tg-webhook"
-PAYLOAD="$(WEBHOOK_SECRET="${WEBHOOK_SECRET}" python3 -c 'import json, os, sys; print(json.dumps({"url": sys.argv[1], "secret_token": os.environ["WEBHOOK_SECRET"], "allowed_updates": ["message"], "drop_pending_updates": False}))' "${WEBHOOK_TARGET}")"
+PAYLOAD="$(WEBHOOK_SECRET="${WEBHOOK_SECRET}" python3 -c 'import json, os, sys; print(json.dumps({"url": sys.argv[1], "secret_token": os.environ["WEBHOOK_SECRET"], "allowed_updates": ["message"], "drop_pending_updates": True}))' "${WEBHOOK_TARGET}")"
 
 SET_RESP="$(printf 'url = "https://api.telegram.org/bot%s/setWebhook"\n' "${BOT_TOKEN}" | curl -fsS -K - -X POST \
   -H "Content-Type: application/json" \
